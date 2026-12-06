@@ -1,0 +1,1015 @@
+// Elevator inspection checklist — application logic (pure JS, no dependencies).
+// Data comes from data.js: APP_CONFIG + CHECKLISTS (two departments: dastlabki / davriy).
+
+(function () {
+  'use strict';
+
+  // ===================== TEXTS (Uzbek, Cyrillic) =====================
+  const TXT = {
+    appTitle: 'чек-лист',
+    elevatorInfo: 'Лифт ҳақида маълумот',
+    search: 'Матн, банд ёки норматив бўйича қидириш...',
+    all: 'Ҳаммаси',
+    unchecked: 'Текширилмаган',
+    noncompliant: 'Мос келмайди',
+    compliant: 'Мос келади',
+    na: 'Татбиқ этилмайди',
+    compliantShort: 'Мос',
+    noncompliantShort: 'Мос эмас',
+    naShort: 'Қўлл. эмас',
+    uncheckedShort: 'Текш. йўқ',
+    markRest: 'Қолганини «мос»',
+    clearAll: 'Тозалаш',
+    comment: 'Изоҳ (нима аниқланди)',
+    details: 'Батафсил',
+    print: 'Чоп этиш',
+    history: 'Тарих',
+    save: 'Сақлаш',
+    newInspection: 'Янги текширув',
+    historyTitle: 'Текширувлар тарихи',
+    load: 'Очиш',
+    delete: 'Ўчириш',
+    emptyHistory: 'Текширувлар тарихи бўш',
+    confirmNew: 'Янги текширувни бошлайсизми? Жорий маълумотлар тарихга сақланади.',
+    confirmDelete: 'Бу текширувни тарихдан ўчирасизми?',
+    yes: 'Ҳа',
+    no: 'Йўқ',
+    cancel: 'Бекор қилиш',
+    saved: 'Текширув сақланди',
+    loaded: 'Текширув очилди',
+    deleted: 'Текширув ўчирилди',
+    readonlyMode: 'Кўриш режими (тарихдаги ёзув)',
+    exitReadonly: 'Жорийга қайтиш',
+    passRate: 'Мувофиқлик',
+    noResults: 'Ҳеч нарса топилмади',
+    stage: 'Босқич',
+    object: 'объект',
+    printTitle: 'Лифтни техник кўрикдан ўтказиш далолатномаси',
+    printSummary: 'Натижалар хулосаси',
+    totalItems: 'Жами бандлар',
+    enterName: 'Сақлаш учун номни киритинг',
+    inspectionName: 'Текширув номи',
+    ok: 'OK',
+    hintsToggle: '? Майдонлар изоҳи',
+    hintAria: 'Изоҳ',
+    band: 'Банд',
+    src: 'Талаб манбаи',
+    norm: 'Ўзбекистонда амалдаги норматив ҳужжат банди',
+    method: 'Текшириш усули',
+    tools: 'Ўлчаш воситалари',
+    notes: 'Изоҳлар',
+    workList: 'Ишлар рўйхати (текширилиши лозим бўлган талаб)',
+    printSign: 'Инспектор: ______________ /__________/            ИО раҳбари: ______________ /__________/',
+    legend: 'Нуқсон тоифаси:',
+    sevBlue: 'енгил нуқсон',
+    sevYellow: 'нуқсон',
+    sevRed: 'хавфли',
+    sevBlueFull: 'Кўк — енгил нуқсон (ВМҚ №431, 83-банд: кўк ёрлиқ «қисман носоз»)',
+    sevYellowFull: 'Сариқ — нуқсон (ВМҚ №431, 78-банд: сариқ ёрлиқ «носоз», 30 кун ичида бартараф этилади)',
+    sevRedFull: 'Қизил — хавфли нуқсон (ВМҚ №431, 75-банд: қизил ёрлиқ «хавфли», фойдаланиш тақиқланади)',
+    sevNone: 'Рангсиз — банд FR.004 да йўқ'
+  };
+  function t(k) { return TXT[k] || k; }
+
+  const CFG = (typeof APP_CONFIG !== 'undefined') ? APP_CONFIG : { liftName: 'Лифт', storagePrefix: 'checklist' };
+  const STORAGE_KEY = CFG.storagePrefix + '_state';
+  const HISTORY_KEY = CFG.storagePrefix + '_history';
+  const UI_KEY = CFG.storagePrefix + '_ui';
+
+  // ===================== STATE =====================
+  let state = {
+    activeChecklist: CHECKLISTS[0].id,
+    filter: 'all',
+    searchQuery: '',
+    scrollPosition: 0,
+    readonlyMode: false,
+    elevatorInfo: {},
+    itemStatuses: {},
+    itemComments: {},
+    commentVisible: {},
+    detailsVisible: {},
+    collapsedSections: {},
+    collapsedSubsections: {},
+    elevatorInfoCollapsed: false,
+    showHints: false
+  };
+  let confirmCallback = null;
+
+  // ===================== ACTIVE CHECKLIST =====================
+  let ACTIVE = null;        // current checklist object
+  let CHECKLIST_DATA = [];  // its stages
+
+  function findChecklist(id) {
+    for (var i = 0; i < CHECKLISTS.length; i++) if (CHECKLISTS[i].id === id) return CHECKLISTS[i];
+    return null;
+  }
+
+  // Give every stage/object/item a key namespaced by checklist, so both departments keep separate progress.
+  CHECKLISTS.forEach(function (cl) {
+    cl.data.forEach(function (sec) {
+      sec.key = cl.id + ':' + sec.num;
+      sec.subsections.forEach(function (ss) {
+        ss.key = sec.key + ':' + ss.num;
+        ss.items.forEach(function (it) { it.key = cl.id + ':' + it.num; });
+      });
+    });
+  });
+
+  function setActiveChecklist(id) {
+    ACTIVE = findChecklist(id) || CHECKLISTS[0];
+    state.activeChecklist = ACTIVE.id;
+    CHECKLIST_DATA = ACTIVE.data;
+    _allItems = null;
+    CHECKLIST_DATA.forEach(function (section) {
+      section.subsections.forEach(function (sub) {
+        if (state.collapsedSubsections[sub.key] === undefined) state.collapsedSubsections[sub.key] = true;
+      });
+    });
+  }
+
+  // ===================== HELPERS =====================
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function nl2br(s) { return escapeHtml(s).replace(/\n/g, '<br>'); }
+
+  function highlightText(text, query) {
+    if (!query) return escapeHtml(text);
+    const escaped = escapeHtml(text);
+    const q = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return escaped.replace(new RegExp('(' + q + ')', 'gi'), '<mark>$1</mark>');
+  }
+
+  // ===================== PERSISTENCE =====================
+  let saveTimer = null;
+  function saveState() {
+    if (state.readonlyMode) return;
+    state.scrollPosition = window.scrollY;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* quota */ }
+  }
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveState, 1500); }
+  function loadState() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) { state = Object.assign(state, JSON.parse(saved)); state.readonlyMode = false; }
+    } catch (e) { /* corrupt */ }
+    ['elevatorInfo', 'itemStatuses', 'itemComments', 'commentVisible', 'detailsVisible', 'collapsedSections', 'collapsedSubsections']
+      .forEach(function (k) { if (!state[k] || typeof state[k] !== 'object') state[k] = {}; });
+  }
+  function getHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch (e) { return []; } }
+  function setHistory(h) { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); } catch (e) { /* */ } }
+
+  // ===================== STATS =====================
+  function getStats(items, statuses) {
+    statuses = statuses || state.itemStatuses;
+    let c = 0, nc = 0, na = 0;
+    for (let i = 0; i < items.length; i++) {
+      const s = statuses[items[i].key];
+      if (s === 'compliant') c++; else if (s === 'noncompliant') nc++; else if (s === 'na') na++;
+    }
+    const applicable = items.length - na;
+    return { compliant: c, noncompliant: nc, na: na, unchecked: items.length - c - nc - na, total: items.length,
+      done: c + nc + na, pct: applicable > 0 ? Math.round(c / applicable * 100) : 0 };
+  }
+  function itemsOf(cl) {
+    var out = [];
+    cl.data.forEach(function (s) { s.subsections.forEach(function (ss) { for (var i = 0; i < ss.items.length; i++) out.push(ss.items[i]); }); });
+    return out;
+  }
+  function sectionItems(sec) { var out = []; sec.subsections.forEach(function (ss) { out = out.concat(ss.items); }); return out; }
+  let _allItems = null;
+  function getAllItems() { if (!_allItems) _allItems = itemsOf(ACTIVE); return _allItems; }
+  function getOverallStats() { return getStats(getAllItems()); }
+
+  // ===================== FILTERING =====================
+  function itemVisible(item) {
+    var s = state.itemStatuses[item.key];
+    if (state.filter === 'unchecked' && s) return false;
+    if (state.filter === 'noncompliant' && s !== 'noncompliant') return false;
+    if (state.filter === 'red' && item.color !== 'red') return false;
+    if (state.searchQuery) {
+      var q = state.searchQuery.toLowerCase();
+      var hay = (item.text + ' ' + item.num + ' ' + item.band + ' ' + item.norm + ' ' + item.src).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  }
+
+  // ===================== TOAST =====================
+  function showToast(msg) {
+    var el = document.getElementById('toast');
+    if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); }
+    el.textContent = msg;
+    el.classList.add('visible');
+    setTimeout(function () { el.classList.remove('visible'); }, 2500);
+  }
+
+  // ===================== BUILD HTML =====================
+  function buildDeptSwitchHtml() {
+    var h = '';
+    CHECKLISTS.forEach(function (cl) {
+      var st = getStats(itemsOf(cl));
+      h += '<button class="dept-btn' + (cl.id === state.activeChecklist ? ' active' : '') + '" data-checklist="' + cl.id + '">' +
+        '<span class="dept-name">' + escapeHtml(cl.name) + '</span>' +
+        '<span class="dept-sub">' + escapeHtml(cl.sub) + ' · ' + st.done + '/' + st.total + '</span></button>';
+    });
+    return '<div class="dept-switch" role="tablist">' + h + '</div>';
+  }
+
+  function progressStatsHtml(stats) {
+    return '<span class="stat-compliant">' + stats.compliant + ' ' + t('compliantShort') + '</span>' +
+      '<span class="stat-noncompliant">' + stats.noncompliant + ' ' + t('noncompliantShort') + '</span>' +
+      '<span class="stat-na">' + stats.na + ' ' + t('naShort') + '</span>' +
+      '<span class="stat-unchecked">' + stats.unchecked + ' ' + t('uncheckedShort') + '</span>' +
+      '<span class="stat-total">' + stats.done + '/' + stats.total + '</span>';
+  }
+
+  function filterButtonsHtml(stats) {
+    var redCount = getAllItems().filter(function (i) { return i.color === 'red'; }).length;
+    function b(f, label) { return '<button class="filter-btn' + (state.filter === f ? ' active' : '') + '" data-filter="' + f + '">' + label + '</button>'; }
+    return b('all', t('all') + ' (' + stats.total + ')') +
+      b('unchecked', t('unchecked') + ' (' + stats.unchecked + ')') +
+      b('noncompliant', t('noncompliant') + ' (' + stats.noncompliant + ')') +
+      b('red', '<span class="sev-dot red"></span>' + t('sevRed') + ' (' + redCount + ')');
+  }
+
+  function buildHeaderHtml() {
+    var stats = getOverallStats();
+    var donePct = stats.total ? Math.round(stats.done / stats.total * 100) : 0;
+    var tabsHtml = '';
+    CHECKLIST_DATA.forEach(function (section) {
+      var ss = getStats(sectionItems(section));
+      tabsHtml += '<button class="section-tab" data-section="' + section.num + '">' +
+        '<span>' + section.num + '-' + t('stage').toLowerCase() + '</span>' +
+        '<span class="tab-progress">' + ss.done + '/' + ss.total + '</span></button>';
+    });
+
+    return '<header id="app-header">' +
+      '<div class="header-top">' +
+        '<div class="app-title">' + escapeHtml(CFG.liftName) + ' — ' + t('appTitle') + '</div>' +
+        '<div class="header-actions">' +
+          '<button id="btn-save" class="btn-success">' + t('save') + '</button>' +
+          '<button id="btn-history">' + t('history') + '</button>' +
+          '<button id="btn-new">' + t('newInspection') + '</button>' +
+          '<button id="btn-print">' + t('print') + '</button>' +
+        '</div>' +
+      '</div>' +
+      buildDeptSwitchHtml() +
+      '<div class="progress-bar-container">' +
+        '<div class="progress-bar-track"><div class="progress-bar-fill" style="width:' + donePct + '%"></div></div>' +
+        '<div class="progress-stats">' + progressStatsHtml(stats) + '</div>' +
+      '</div>' +
+      '<div class="search-filter-bar">' +
+        '<div class="search-box"><input type="text" id="search-input" placeholder="' + t('search') + '" value="' + escapeHtml(state.searchQuery) + '"></div>' +
+        '<div class="filter-buttons">' + filterButtonsHtml(stats) + '</div>' +
+      '</div>' +
+      '<div class="section-nav">' + tabsHtml + '</div>' +
+    '</header>';
+  }
+
+  function legendHtml() {
+    return '<div class="legend"><span class="legend-title">' + t('legend') + '</span>' +
+      '<span class="legend-item" title="' + escapeHtml(t('sevBlueFull')) + '"><span class="sev-dot blue"></span>' + t('sevBlue') + '</span>' +
+      '<span class="legend-item" title="' + escapeHtml(t('sevYellowFull')) + '"><span class="sev-dot yellow"></span>' + t('sevYellow') + '</span>' +
+      '<span class="legend-item" title="' + escapeHtml(t('sevRedFull')) + '"><span class="sev-dot red"></span>' + t('sevRed') + '</span>' +
+      '</div>';
+  }
+
+  function statusLabel(s) {
+    return s === 'compliant' ? t('compliantShort') : s === 'noncompliant' ? t('noncompliantShort') : s === 'na' ? t('naShort') : '';
+  }
+
+  function buildItemHtml(item) {
+    var key = item.key;
+    var status = state.itemStatuses[key] || '';
+    var comment = state.itemComments[key] || '';
+    var commentVis = state.commentVisible[key];
+    var detVis = state.detailsVisible[key];
+    var sc = status ? ' status-' + status : '';
+    var q = state.searchQuery;
+    var ro = state.readonlyMode;
+    var sevTitle = item.color === 'blue' ? t('sevBlueFull') : item.color === 'yellow' ? t('sevYellowFull') : item.color === 'red' ? t('sevRedFull') : t('sevNone');
+
+    var meta = '';
+    if (item.method) meta += '<span class="meta-chip">' + escapeHtml(item.method) + '</span>';
+    if (item.tools) meta += '<span class="meta-chip tools">&#128208; ' + escapeHtml(item.tools) + '</span>';
+
+    var html = '<div class="check-item sev-' + (item.color || 'none') + sc + '" data-item="' + key + '">' +
+      '<span class="item-num" title="' + escapeHtml(sevTitle) + '"><span class="sev-dot ' + (item.color || 'none') + '"></span>' + item.num +
+        (item.band ? '<span class="item-band">' + highlightText(item.band, q) + '</span>' : '') + '</span>' +
+      '<span class="item-text">' + highlightText(item.text, q) +
+        (meta ? '<span class="item-meta">' + meta + '</span>' : '') +
+        '<span class="item-status-print">' + (status ? '[ ' + statusLabel(status) + ' ]' : '') + '</span>' +
+      '</span>' +
+      '<div class="item-actions">';
+    if (!ro) {
+      html += '<button class="status-btn btn-compliant' + (status === 'compliant' ? ' active' : '') + '" data-status-btn="' + key + '" data-val="compliant" title="' + t('compliant') + '">&#10003;</button>' +
+        '<button class="status-btn btn-noncompliant' + (status === 'noncompliant' ? ' active' : '') + '" data-status-btn="' + key + '" data-val="noncompliant" title="' + t('noncompliant') + '">&#10007;</button>' +
+        '<button class="status-btn btn-na' + (status === 'na' ? ' active' : '') + '" data-status-btn="' + key + '" data-val="na" title="' + t('na') + '">—</button>';
+    }
+    html += '<button class="btn-comment' + (comment ? ' has-comment' : '') + '" data-comment-toggle="' + key + '" title="' + t('comment') + '">&#9998;</button>' +
+      '<button class="btn-details' + (detVis ? ' on' : '') + '" data-details-toggle="' + key + '" title="' + t('details') + '">i</button>';
+    html += '</div></div>';
+
+    html += '<div class="item-details' + (detVis ? ' visible' : '') + '" data-details-area="' + key + '">' +
+      (item.norm ? '<div class="det-row"><div class="det-label">' + t('norm') + '</div><div class="det-val">' + nl2br(item.norm) + '</div></div>' : '') +
+      (item.src ? '<div class="det-row"><div class="det-label">' + t('src') + '</div><div class="det-val">' + nl2br(item.src) + '</div></div>' : '') +
+      '<div class="det-row"><div class="det-label">' + escapeHtml(sevTitle.split(' (')[0]) + '</div></div>' +
+      '</div>';
+
+    html += '<div class="item-comment' + ((commentVis || comment) ? ' visible' : '') + '" data-comment-area="' + key + '">' +
+      '<textarea placeholder="' + t('comment') + '" data-comment-input="' + key + '"' + (ro ? ' readonly' : '') + '>' + escapeHtml(comment) + '</textarea>' +
+      '<span class="print-comment">' + escapeHtml(comment) + '</span></div>';
+    return html;
+  }
+
+  function bulkButton(items, attr, keyVal) {
+    if (state.readonlyMode) return '';
+    var allC = items.length > 0 && items.every(function (it) { return state.itemStatuses[it.key] === 'compliant'; });
+    var anyUnchecked = items.some(function (it) { return !state.itemStatuses[it.key]; });
+    if (!allC && !anyUnchecked) return '';
+    return '<button class="btn-select-all" ' + attr + '="' + keyVal + '">' + (allC ? t('clearAll') : t('markRest')) + '</button>';
+  }
+
+  function buildSubsectionHtml(sub, forceOpen) {
+    var isCollapsed = !forceOpen && state.collapsedSubsections[sub.key];
+    var stats = getStats(sub.items);
+    var isFiltering = state.searchQuery || state.filter !== 'all';
+    var visItems = sub.items.filter(itemVisible);
+    if (visItems.length === 0 && isFiltering) return '';
+    var hasRed = sub.items.some(function (i) { return i.color === 'red'; });
+
+    var html = '<div class="subsection-block' + (isCollapsed ? ' collapsed' : '') + '" id="sub-' + sub.key.replace(/[^a-z0-9]/gi, '_') + '">' +
+      '<div class="subsection-header" data-subsection-toggle="' + sub.key + '">' +
+        '<div class="subsection-header-left">' +
+          '<span class="subsection-num">' + sub.num + '</span>' +
+          '<span class="subsection-title">' + escapeHtml(sub.title) + (hasRed ? ' <span class="sev-dot red small" title="' + escapeHtml(t('sevRedFull')) + '"></span>' : '') + '</span>' +
+        '</div>' +
+        '<div class="subsection-header-right">' +
+          '<span class="subsection-progress' + (stats.noncompliant ? ' has-nc' : '') + '">' + stats.done + '/' + stats.total + '</span>' +
+          bulkButton(sub.items, 'data-select-all', sub.key) +
+          '<span class="subsection-chevron">&#9660;</span>' +
+        '</div>' +
+      '</div><div class="subsection-items">';
+    if (!isCollapsed) for (var j = 0; j < visItems.length; j++) html += buildItemHtml(visItems[j]);
+    html += '</div></div>';
+    return html;
+  }
+
+  function buildSectionHtml(section) {
+    var isCollapsed = state.collapsedSections[section.key];
+    var items = sectionItems(section);
+    var stats = getStats(items);
+    var isFiltering = state.searchQuery || state.filter !== 'all';
+    if (isFiltering && !items.some(itemVisible)) return '';
+
+    var html = '<div class="section-block' + (isCollapsed ? ' collapsed' : '') + '" id="section-' + section.num + '">' +
+      '<div class="section-header" data-section-toggle="' + section.key + '">' +
+        '<h2><span class="section-num">' + section.num + '</span><span class="section-title-text"><b>' + section.num + '-' + t('stage').toUpperCase() + '.</b> ' + escapeHtml(section.title) + '</span></h2>' +
+        '<div class="section-header-right">' +
+          '<span class="section-progress">' + stats.done + '/' + stats.total + ' | ' + stats.noncompliant + ' ' + t('noncompliantShort') + '</span>' +
+          bulkButton(items, 'data-select-all-section', section.key) +
+          '<span class="section-chevron">&#9660;</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="section-body">' +
+      (section.note ? '<div class="stage-note">&#9888;&#65039; ' + escapeHtml(section.note) + '</div>' : '');
+    for (var i = 0; i < section.subsections.length; i++) html += buildSubsectionHtml(section.subsections[i], isFiltering);
+    html += '</div></div>';
+    return html;
+  }
+
+  function buildMainContentHtml() {
+    var html = '';
+    for (var i = 0; i < CHECKLIST_DATA.length; i++) html += buildSectionHtml(CHECKLIST_DATA[i]);
+    if (!html) html = '<div class="no-results">' + t('noResults') + '</div>';
+    if (ACTIVE.footer && ACTIVE.footer.length && !state.searchQuery && state.filter === 'all') {
+      html += '<div class="footer-notes"><h3>' + t('notes') + '</h3>' +
+        ACTIVE.footer.map(function (n) { return '<p>' + nl2br(n) + '</p>'; }).join('') + '</div>';
+    }
+    return '<div class="main-content" id="main-content">' + html + '</div>';
+  }
+
+  // ===================== REPORT HEADER FORM =====================
+  var INFO_GROUPS = [
+    { title: 'ЛИФТНИ ТЕХНИК КЎРИКДАН ЎТКАЗИШ ҲИСОБОТИ', fields: [
+      { k: 'responsibleBody', label: 'Масъул орган номи', hint: 'Лифт учун масъул орган. Рўйхатдан ўтказиш ҳужжатларида кўрсатилгандек ёзинг.' },
+      { k: 'liftId', label: 'Лифтнинг идентификация рақами', hint: 'Лифтнинг идентификация рақами (ҳужжатлардан ёки табличкадан).' },
+      { k: 'reportNo', label: '№ ҳисобот / такрорий ҳисобот №', hint: 'Ушбу ҳисоботнинг рақами. Кўрик такрорий бўлса, такрорий ҳисобот рақамини кўрсатинг.' },
+      { k: 'inspectionDate', label: 'Техник кўрик санаси', type: 'date', hint: 'Кўрик ўтказилаётган сана. Одатда бугунги сана қўйилади.' },
+      { k: 'inspectorName', label: 'Инспектор', hint: 'Кўрикни ўтказаётган шахснинг Ф.И.Ш.' }
+    ]},
+    { title: 'ЛИФТ ҲАҚИДА МАЪЛУМОТ', fields: [
+      { k: 'regNumber', label: 'Рўйхатдан ўтказиш рақами', hint: 'Лифтнинг рўйхатдан ўтказиш ҳужжатларидаги рақами.' },
+      { k: 'regDate', label: 'Рўйхатдан ўтказилган сана', type: 'date', hint: 'Лифт рўйхатдан ўтказилган сана.' },
+      { k: 'conformityMark', label: 'Миллий мувофиқлик белгиси', hint: 'Ҳужжатларда кўрсатилган лифтнинг мувофиқлик белгиси.' },
+      { k: 'standards', label: 'Стандарт / стандартлар', hint: 'Лифт ишлаб чиқарилган ва текширилаётган стандарт ёки стандартлар.' },
+      { k: 'machineRoom', label: 'Машина хонаси', type: 'choice', options: ['Машина хонали', 'Машина хонасиз'], hint: 'Лифт машина хонали ёки машина хонасиз эканини танланг. Қайта босилса, танлов бекор бўлади.' },
+      { k: 'serialNumber', label: 'Лифт серия рақами', hint: 'Лифт табличкасидаги заводда берилган (серия) рақами.' },
+      { k: 'capacity', label: 'Номинал юк кўтарувчанлиги (кг)', mode: 'decimal', hint: 'Табличкадаги номинал юк кўтарувчанлик, килограммда.' },
+      { k: 'speed', label: 'Лифтнинг номинал ҳаракат тезлиги (м/с)', mode: 'decimal', hint: 'Табличкадаги номинал тезлик, секундига метрда.' },
+      { k: 'address', label: 'Объект манзили', wide: true, hint: 'Лифт ўрнатилган бино ёки иншоотнинг манзили.' }
+    ]},
+    { title: 'БИНО (ИНШООТ) ЭГАСИ ҲАҚИДА МАЪЛУМОТ', fields: [
+      { k: 'ownerAddress', label: 'Манзил', wide: true, hint: 'Бино (иншоот) эгасининг манзили.' },
+      { k: 'ownerPhone', label: 'Телефон рақами', type: 'tel', hint: 'Бино эгасининг алоқа телефони.' }
+    ]},
+    { title: 'ТЕХНИК ХИЗМАТ КЎРСАТУВЧИ ТАШКИЛОТ ҲАҚИДА МАЪЛУМОТ', fields: [
+      { k: 'orgAddress', label: 'Манзил', wide: true, hint: 'Лифтга хизмат кўрсатувчи ташкилотнинг манзили.' },
+      { k: 'orgPhone', label: 'Телефон рақами', type: 'tel', hint: 'Хизмат кўрсатувчи ташкилотнинг алоқа телефони.' },
+      { k: 'orgStaff', label: 'Ташкилот ходимлари', wide: true, hint: 'Ушбу лифтга хизмат кўрсатувчи ходимларнинг Ф.И.Ш. ва лавозимлари.' },
+      { k: 'orgFunction', label: 'Бажариладиган вазифа', wide: true, hint: 'Ташкилот айнан нима қилади: техник хизмат кўрсатиш, таъмирлаш ва ҳ.к.' }
+    ]},
+    { title: 'ТАЪМИНОТЧИ ВА ТЕХНИК ХИЗМАТ БИЛАН БОҒЛИҚ ҲУЖЖАТЛАР', fields: [
+      { k: 'declaration', label: 'Декларация', hint: 'Лифтга берилган (мувофиқлик) декларациясининг рақами ва санаси.' },
+      { k: 'contract', label: 'Шартнома санаси ва амал қилиш муддати', hint: 'Техник хизмат кўрсатиш шартномаси қачон тузилган ва қайси санагача амал қилади.' },
+      { k: 'conformityMarkNo', label: 'Мувофиқлик белгиси рақами', hint: 'Ҳужжатлардаги мувофиқлик белгисининг рақами.' }
+    ]}
+  ];
+
+  function infoVal(k) { return (state.elevatorInfo && state.elevatorInfo[k]) || ''; }
+  function infoFilledCount() {
+    var filled = 0, total = 0;
+    INFO_GROUPS.forEach(function (g) { g.fields.forEach(function (f) { total++; if (String(infoVal(f.k)).trim()) filled++; }); });
+    return filled + '/' + total;
+  }
+
+  function buildInfoField(f, ro) {
+    var v = infoVal(f.k), id = 'info-' + f.k, ctl;
+    if (f.type === 'choice') {
+      ctl = '<div class="seg" role="group">' + f.options.map(function (o) {
+        return '<button type="button" class="seg-btn' + (v === o ? ' on' : '') + '" data-info-choice="' + f.k + '" data-value="' + escapeHtml(o) + '"' + (state.readonlyMode ? ' disabled' : '') + '>' + escapeHtml(o) + '</button>';
+      }).join('') + '</div>';
+    } else {
+      var type = f.type === 'date' ? 'date' : (f.type === 'tel' ? 'tel' : 'text');
+      var mode = f.mode ? ' inputmode="' + f.mode + '"' : '';
+      ctl = '<input type="' + type + '"' + mode + ' id="' + id + '" data-info="' + f.k + '" value="' + escapeHtml(v) + '" autocomplete="off"' + ro + '>';
+    }
+    return '<div class="field-group' + (f.wide ? ' wide' : '') + '">' +
+      '<div class="field-label"><label for="' + id + '">' + f.label + '</label>' +
+      '<button type="button" class="hint-btn" data-info-hint aria-label="' + t('hintAria') + '">?</button></div>' +
+      ctl + '<div class="field-hint">' + f.hint + '</div></div>';
+  }
+
+  function buildElevatorInfoHtml() {
+    var ro = state.readonlyMode ? ' readonly' : '';
+    var groups = INFO_GROUPS.map(function (g) {
+      return '<div class="info-group"><div class="info-group-title">' + g.title + '</div>' +
+        '<div class="info-grid">' + g.fields.map(function (f) { return buildInfoField(f, ro); }).join('') + '</div></div>';
+    }).join('');
+    return '<div class="elevator-info' + (state.elevatorInfoCollapsed ? ' collapsed' : '') + (state.showHints ? ' show-hints' : '') + '" id="elevator-info">' +
+      '<div class="elevator-info-header" id="elevator-info-toggle">' +
+        '<h2>' + t('elevatorInfo') + '</h2><span class="info-count" id="info-count">' + infoFilledCount() + '</span><span class="elevator-info-toggle">&#9660;</span>' +
+      '</div>' +
+      '<div class="elevator-info-fields">' +
+        '<div class="info-tools"><button type="button" id="info-hints-toggle" class="info-hints-btn' + (state.showHints ? ' on' : '') + '">' + t('hintsToggle') + '</button></div>' +
+        groups +
+      '</div></div>';
+  }
+
+  function buildPrintFormHtml() {
+    var cols = INFO_GROUPS[0].fields.length;
+    var h = '<table class="print-form">';
+    INFO_GROUPS.forEach(function (g, gi) {
+      if (gi === 0) {
+        h += '<tr class="pf-title"><td colspan="' + cols + '">' + g.title + '</td></tr><tr class="pf-lab">';
+        g.fields.forEach(function (f) { h += '<td>' + f.label + '</td>'; });
+        h += '</tr><tr class="pf-val">';
+        g.fields.forEach(function (f) { h += '<td>' + (escapeHtml(infoVal(f.k)) || '&nbsp;') + '</td>'; });
+        h += '</tr>';
+      } else {
+        h += '<tr class="pf-title"><td colspan="' + cols + '">' + g.title + '</td></tr>';
+        g.fields.forEach(function (f) {
+          h += '<tr><td class="pf-l" colspan="2">' + f.label + '</td><td colspan="' + (cols - 2) + '">' + (escapeHtml(infoVal(f.k)) || '&nbsp;') + '</td></tr>';
+        });
+      }
+    });
+    return h + '</table>';
+  }
+  window.addEventListener('beforeprint', function () { if (!printing) render(); });
+  var printing = false;
+
+  // Printed act lists every non-compliant item with the inspector's note.
+  function buildPrintFindingsHtml() {
+    var rows = '';
+    CHECKLIST_DATA.forEach(function (sec) {
+      sec.subsections.forEach(function (ss) {
+        ss.items.forEach(function (it) {
+          if (state.itemStatuses[it.key] !== 'noncompliant') return;
+          rows += '<tr><td>' + escapeHtml(it.num) + '</td><td>' + escapeHtml(it.band) + '</td>' +
+            '<td class="pf-sev ' + (it.color || 'none') + '"></td>' +
+            '<td class="pf-text">' + escapeHtml(it.text) + '<div class="pf-sub">' + sec.num + '-' + t('stage').toLowerCase() + ' / ' + ss.num + '. ' + escapeHtml(ss.title) + '</div></td>' +
+            '<td>' + escapeHtml(state.itemComments[it.key] || '') + '</td></tr>';
+        });
+      });
+    });
+    if (!rows) return '';
+    return '<h3 class="pf-find-title">' + t('noncompliant') + '</h3><table class="print-findings"><thead><tr><th>№</th><th>' + t('band') +
+      '</th><th></th><th>' + t('workList') + '</th><th>' + t('comment') + '</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  function buildPrintAndBannerHtml() {
+    var rows = '';
+    CHECKLIST_DATA.forEach(function (sec) {
+      var st = getStats(sectionItems(sec));
+      rows += '<tr><td class="ps-name">' + sec.num + '. ' + escapeHtml(sec.title) + '</td><td>' + st.total + '</td>' +
+        '<td class="ps-c">' + st.compliant + '</td><td class="ps-nc">' + st.noncompliant + '</td><td>' + st.na + '</td>' +
+        '<td>' + st.unchecked + '</td><td>' + st.pct + '%</td></tr>';
+    });
+    var o = getOverallStats();
+    return '<div class="readonly-banner' + (state.readonlyMode ? ' visible' : '') + '" id="readonly-banner">' +
+        '<span>' + t('readonlyMode') + '</span><button id="btn-exit-readonly">' + t('exitReadonly') + '</button></div>' +
+      '<div class="print-header"><h1>' + t('printTitle') + '</h1>' +
+        '<div class="print-checklist-name">' + nl2br(ACTIVE.title) + '</div>' +
+        '<div class="print-info">' + buildPrintFormHtml() + '</div></div>' +
+      '<div class="print-summary"><h3>' + t('printSummary') + '</h3>' +
+        '<p class="print-summary-line">' + t('totalItems') + ': ' + o.total + ' | ' + t('compliant') + ': ' + o.compliant +
+          ' | ' + t('noncompliant') + ': ' + o.noncompliant + ' | ' + t('na') + ': ' + o.na + ' | ' + t('unchecked') + ': ' + o.unchecked +
+          ' | ' + t('passRate') + ': ' + o.pct + '%</p>' +
+        '<table class="print-section-stats"><thead><tr><th>' + t('stage') + '</th><th>' + t('totalItems') + '</th><th>' + t('compliantShort') +
+          '</th><th>' + t('noncompliantShort') + '</th><th>' + t('naShort') + '</th><th>' + t('uncheckedShort') + '</th><th>%</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        buildPrintFindingsHtml() +
+        '<div class="print-sign">' + t('printSign') + '</div>' +
+      '</div>';
+  }
+
+  function renderModals() {
+    document.getElementById('modals').innerHTML =
+      '<div class="modal-overlay" id="history-modal"><div class="modal">' +
+        '<div class="modal-header"><h2>' + t('historyTitle') + '</h2><button class="modal-close" data-close-modal="history-modal">&#10005;</button></div>' +
+        '<div class="modal-body" id="history-list-container"></div></div></div>' +
+      '<div class="modal-overlay" id="confirm-modal"><div class="modal" style="max-width:450px"><div class="modal-body">' +
+        '<div class="confirm-dialog"><p id="confirm-message"></p><div class="btn-group">' +
+        '<button id="confirm-yes" class="btn-primary">' + t('yes') + '</button>' +
+        '<button id="confirm-no">' + t('no') + '</button></div></div></div></div></div>' +
+      '<div class="modal-overlay" id="save-modal"><div class="modal" style="max-width:450px">' +
+        '<div class="modal-header"><h2>' + t('save') + '</h2><button class="modal-close" data-close-modal="save-modal">&#10005;</button></div>' +
+        '<div class="modal-body"><div class="field-group"><label>' + t('inspectionName') + '</label>' +
+        '<input type="text" id="save-name-input" placeholder="' + t('enterName') + '"></div></div>' +
+        '<div class="modal-footer"><button data-close-modal="save-modal">' + t('cancel') + '</button>' +
+        '<button id="save-confirm-btn" class="btn-primary">' + t('ok') + '</button></div></div></div>';
+  }
+
+  // ===================== RENDER =====================
+  function render() {
+    document.getElementById('app').innerHTML = buildHeaderHtml() + legendHtml() + buildElevatorInfoHtml() +
+      buildPrintAndBannerHtml() + buildMainContentHtml();
+    document.title = CFG.liftName + ' — ' + ACTIVE.name;
+    updateStickyTop();
+    var modalsEl = document.getElementById('modals');
+    if (!modalsEl.querySelector('.modal-overlay.active')) renderModals();
+  }
+
+  // Re-render a single object block in place (fast, keeps scroll position).
+  function rerenderSub(sub) {
+    var el = document.getElementById('sub-' + sub.key.replace(/[^a-z0-9]/gi, '_'));
+    var isFiltering = state.searchQuery || state.filter !== 'all';
+    if (el) el.outerHTML = buildSubsectionHtml(sub, isFiltering) || '';
+    refreshCounters();
+  }
+  function refreshCounters() {
+    var stats = getOverallStats();
+    var fill = document.querySelector('.progress-bar-fill');
+    if (fill) fill.style.width = (stats.total ? Math.round(stats.done / stats.total * 100) : 0) + '%';
+    var ps = document.querySelector('.progress-stats'); if (ps) ps.innerHTML = progressStatsHtml(stats);
+    var fb = document.querySelector('.filter-buttons'); if (fb) fb.innerHTML = filterButtonsHtml(stats);
+    var ds = document.querySelector('.dept-switch'); if (ds) ds.outerHTML = buildDeptSwitchHtml();
+    var tabs = document.querySelectorAll('.section-tab');
+    CHECKLIST_DATA.forEach(function (sec, i) {
+      var st = getStats(sectionItems(sec));
+      if (tabs[i]) tabs[i].querySelector('.tab-progress').textContent = st.done + '/' + st.total;
+      var sh = document.querySelector('#section-' + sec.num + ' .section-progress');
+      if (sh) sh.textContent = st.done + '/' + st.total + ' | ' + st.noncompliant + ' ' + t('noncompliantShort');
+      var sb = document.querySelector('#section-' + sec.num + ' > .section-header [data-select-all-section]');
+      var nb = bulkButton(sectionItems(sec), 'data-select-all-section', sec.key);
+      if (sb) { if (nb) sb.outerHTML = nb; else sb.remove(); }
+    });
+  }
+
+  function findSubsection(key) {
+    for (var i = 0; i < CHECKLIST_DATA.length; i++)
+      for (var j = 0; j < CHECKLIST_DATA[i].subsections.length; j++)
+        if (CHECKLIST_DATA[i].subsections[j].key === key) return CHECKLIST_DATA[i].subsections[j];
+    return null;
+  }
+  function findSubByItem(itemKey) {
+    for (var i = 0; i < CHECKLIST_DATA.length; i++)
+      for (var j = 0; j < CHECKLIST_DATA[i].subsections.length; j++) {
+        var ss = CHECKLIST_DATA[i].subsections[j];
+        for (var k = 0; k < ss.items.length; k++) if (ss.items[k].key === itemKey) return ss;
+      }
+    return null;
+  }
+
+  function bulkApply(items) {
+    var allC = items.length > 0 && items.every(function (it) { return state.itemStatuses[it.key] === 'compliant'; });
+    items.forEach(function (it) {
+      if (allC) delete state.itemStatuses[it.key];
+      else if (!state.itemStatuses[it.key]) state.itemStatuses[it.key] = 'compliant';
+    });
+  }
+
+  // ===================== EVENTS =====================
+  function setupEventDelegation() {
+    var app = document.getElementById('app');
+    var searchTimeout = null;
+
+    app.addEventListener('click', function (e) {
+      var target = e.target;
+
+      var clBtn = target.closest('[data-checklist]');
+      if (clBtn) {
+        var clId = clBtn.getAttribute('data-checklist');
+        if (clId !== state.activeChecklist) {
+          setActiveChecklist(clId);
+          state.searchQuery = '';
+          state.filter = 'all';
+          scheduleSave();
+          render();
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+
+      var statusBtn = target.closest('[data-status-btn]');
+      if (statusBtn && !state.readonlyMode) {
+        var k = statusBtn.getAttribute('data-status-btn'), val = statusBtn.getAttribute('data-val');
+        if (state.itemStatuses[k] === val) delete state.itemStatuses[k]; else state.itemStatuses[k] = val;
+        saveState();
+        var sub = findSubByItem(k);
+        if (sub) rerenderSub(sub); else render();
+        return;
+      }
+
+      var selAll = target.closest('[data-select-all]');
+      if (selAll && !state.readonlyMode) {
+        e.stopPropagation();
+        var s1 = findSubsection(selAll.getAttribute('data-select-all'));
+        if (s1) { bulkApply(s1.items); saveState(); rerenderSub(s1); }
+        return;
+      }
+
+      var selAllSec = target.closest('[data-select-all-section]');
+      if (selAllSec && !state.readonlyMode) {
+        e.stopPropagation();
+        var skey = selAllSec.getAttribute('data-select-all-section');
+        CHECKLIST_DATA.forEach(function (sec) { if (sec.key === skey) bulkApply(sectionItems(sec)); });
+        saveState(); render();
+        return;
+      }
+
+      var cmtBtn = target.closest('[data-comment-toggle]');
+      if (cmtBtn) {
+        var cnum = cmtBtn.getAttribute('data-comment-toggle');
+        state.commentVisible[cnum] = !state.commentVisible[cnum];
+        var area = document.querySelector('[data-comment-area="' + cnum + '"]');
+        if (area) { area.classList.toggle('visible'); if (area.classList.contains('visible')) { var ta = area.querySelector('textarea'); if (ta) ta.focus(); } }
+        return;
+      }
+
+      var detBtn = target.closest('[data-details-toggle]');
+      if (detBtn) {
+        var dk = detBtn.getAttribute('data-details-toggle');
+        state.detailsVisible[dk] = !state.detailsVisible[dk];
+        var darea = document.querySelector('[data-details-area="' + dk + '"]');
+        if (darea) darea.classList.toggle('visible', !!state.detailsVisible[dk]);
+        detBtn.classList.toggle('on', !!state.detailsVisible[dk]);
+        scheduleSave();
+        return;
+      }
+
+      var secToggle = target.closest('[data-section-toggle]');
+      if (secToggle) {
+        var sn = secToggle.getAttribute('data-section-toggle');
+        state.collapsedSections[sn] = !state.collapsedSections[sn];
+        var block = secToggle.closest('.section-block');
+        if (block) block.classList.toggle('collapsed');
+        scheduleSave();
+        return;
+      }
+
+      var subToggle = target.closest('[data-subsection-toggle]');
+      if (subToggle) {
+        var ssk = subToggle.getAttribute('data-subsection-toggle');
+        state.collapsedSubsections[ssk] = !state.collapsedSubsections[ssk];
+        var s2 = findSubsection(ssk);
+        if (s2) rerenderSub(s2);
+        scheduleSave();
+        return;
+      }
+
+      var tab = target.closest('.section-tab');
+      if (tab) {
+        var sNum = tab.getAttribute('data-section');
+        state.collapsedSections[state.activeChecklist + ':' + sNum] = false;
+        render();
+        setTimeout(function () { var el = document.getElementById('section-' + sNum); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
+        return;
+      }
+
+      var filterBtn = target.closest('.filter-btn');
+      if (filterBtn) { state.filter = filterBtn.getAttribute('data-filter'); scheduleSave(); render(); return; }
+
+      var hintBtn = target.closest('[data-info-hint]');
+      if (hintBtn) { var fg = hintBtn.closest('.field-group'); if (fg) fg.classList.toggle('hint-open'); return; }
+      if (target.closest('#info-hints-toggle')) {
+        state.showHints = !state.showHints;
+        var eix = document.getElementById('elevator-info'); if (eix) eix.classList.toggle('show-hints', !!state.showHints);
+        target.closest('#info-hints-toggle').classList.toggle('on', !!state.showHints);
+        scheduleSave();
+        return;
+      }
+      var segBtn = target.closest('[data-info-choice]');
+      if (segBtn) {
+        if (state.readonlyMode) return;
+        var ck = segBtn.getAttribute('data-info-choice'), cv = segBtn.getAttribute('data-value');
+        state.elevatorInfo[ck] = (state.elevatorInfo[ck] === cv) ? '' : cv;
+        [].forEach.call(segBtn.parentNode.querySelectorAll('.seg-btn'), function (b) { b.classList.toggle('on', b.getAttribute('data-value') === state.elevatorInfo[ck]); });
+        var ic2 = document.getElementById('info-count'); if (ic2) ic2.textContent = infoFilledCount();
+        scheduleSave();
+        return;
+      }
+
+      if (target.closest('#elevator-info-toggle')) {
+        state.elevatorInfoCollapsed = !state.elevatorInfoCollapsed;
+        var ei = document.getElementById('elevator-info'); if (ei) ei.classList.toggle('collapsed');
+        scheduleSave();
+        return;
+      }
+
+      if (target.closest('#btn-print')) { render(); printing = true; window.print(); printing = false; return; }
+      if (target.closest('#btn-save')) { openSaveModal(); return; }
+      if (target.closest('#btn-history')) { renderHistoryList(); document.getElementById('history-modal').classList.add('active'); return; }
+      if (target.closest('#btn-new')) {
+        showConfirm(t('confirmNew'), function () { autoSaveToHistory(); resetState(); render(); showToast(t('newInspection')); });
+        return;
+      }
+      if (target.closest('#btn-exit-readonly')) {
+        state.readonlyMode = false; loadState(); setActiveChecklist(state.activeChecklist); render();
+        return;
+      }
+    });
+
+    var modals = document.getElementById('modals');
+    modals.addEventListener('click', function (e) {
+      var target = e.target;
+      var closeModal = target.closest('[data-close-modal]');
+      if (closeModal) { document.getElementById(closeModal.getAttribute('data-close-modal')).classList.remove('active'); return; }
+      if (target.classList.contains('modal-overlay')) { target.classList.remove('active'); return; }
+      if (target.closest('#confirm-yes')) {
+        document.getElementById('confirm-modal').classList.remove('active');
+        if (confirmCallback) confirmCallback();
+        confirmCallback = null;
+        return;
+      }
+      if (target.closest('#confirm-no')) { document.getElementById('confirm-modal').classList.remove('active'); confirmCallback = null; return; }
+      if (target.closest('#save-confirm-btn')) {
+        var nameInput = document.getElementById('save-name-input');
+        var name = nameInput ? nameInput.value.trim() : '';
+        if (!name) { nameInput.focus(); return; }
+        saveCurrentToHistory(name);
+        document.getElementById('save-modal').classList.remove('active');
+        showToast(t('saved'));
+        return;
+      }
+      var loadBtn = target.closest('[data-load-history]');
+      if (loadBtn) { loadHistoryEntry(parseInt(loadBtn.getAttribute('data-load-history'), 10)); return; }
+      var delBtn = target.closest('[data-delete-history]');
+      if (delBtn) {
+        var idx = parseInt(delBtn.getAttribute('data-delete-history'), 10);
+        showConfirm(t('confirmDelete'), function () { deleteHistoryEntry(idx); });
+      }
+    });
+
+    app.addEventListener('input', function (e) {
+      var target = e.target;
+      if (target.id === 'search-input') {
+        clearTimeout(searchTimeout);
+        searchTimeout = setTimeout(function () {
+          state.searchQuery = target.value.trim();
+          scheduleSave();
+          var mainEl = document.getElementById('main-content');
+          if (mainEl) mainEl.outerHTML = buildMainContentHtml();
+          refreshCounters();
+        }, 300);
+        return;
+      }
+      if (target.hasAttribute('data-comment-input') && !state.readonlyMode) {
+        var cnum = target.getAttribute('data-comment-input');
+        state.itemComments[cnum] = target.value;
+        var pc = target.parentNode.querySelector('.print-comment'); if (pc) pc.textContent = target.value;
+        var cbtn = document.querySelector('[data-comment-toggle="' + cnum + '"]');
+        if (cbtn) cbtn.classList.toggle('has-comment', !!target.value);
+        scheduleSave();
+        return;
+      }
+      if (target.dataset && target.dataset.info) {
+        state.elevatorInfo[target.dataset.info] = target.value;
+        var ic = document.getElementById('info-count'); if (ic) ic.textContent = infoFilledCount();
+        scheduleSave();
+      }
+    });
+  }
+
+  function showConfirm(msg, cb) {
+    confirmCallback = cb;
+    document.getElementById('confirm-message').textContent = msg;
+    document.getElementById('confirm-modal').classList.add('active');
+  }
+
+  // ===================== SAVE / HISTORY =====================
+  function defaultName() {
+    var info = state.elevatorInfo;
+    var date = info.inspectionDate || new Date().toISOString().split('T')[0];
+    return [ACTIVE.name, info.address, info.serialNumber || info.regNumber, date].filter(Boolean).join(' - ');
+  }
+  function openSaveModal() {
+    document.getElementById('save-modal').classList.add('active');
+    var ni = document.getElementById('save-name-input');
+    ni.value = defaultName();
+    setTimeout(function () { ni.focus(); }, 100);
+  }
+  // A history entry keeps only the active department's answers.
+  function saveCurrentToHistory(name) {
+    var keys = {};
+    getAllItems().forEach(function (it) { keys[it.key] = 1; });
+    function pick(obj) { var o = {}; Object.keys(obj).forEach(function (k) { if (keys[k] && obj[k]) o[k] = obj[k]; }); return o; }
+    var history = getHistory();
+    history.unshift({
+      name: name,
+      checklist: state.activeChecklist,
+      date: new Date().toISOString().split('T')[0],
+      elevatorInfo: JSON.parse(JSON.stringify(state.elevatorInfo)),
+      itemStatuses: pick(state.itemStatuses),
+      itemComments: pick(state.itemComments)
+    });
+    setHistory(history);
+  }
+  function autoSaveToHistory() {
+    CHECKLISTS.forEach(function (cl) {
+      if (itemsOf(cl).some(function (i) { return state.itemStatuses[i.key] || state.itemComments[i.key]; })) {
+        var prev = state.activeChecklist;
+        setActiveChecklist(cl.id);
+        saveCurrentToHistory(defaultName());
+        setActiveChecklist(prev);
+      }
+    });
+  }
+  function loadHistoryEntry(idx) {
+    var history = getHistory();
+    if (idx >= history.length) return;
+    var entry = history[idx];
+    saveState();
+    state.readonlyMode = true;
+    state.itemStatuses = entry.itemStatuses || {};
+    state.itemComments = entry.itemComments || {};
+    state.elevatorInfo = entry.elevatorInfo || {};
+    state.commentVisible = {};
+    state.collapsedSections = {};
+    state.collapsedSubsections = {};
+    setActiveChecklist(entry.checklist || CHECKLISTS[0].id);
+    document.getElementById('history-modal').classList.remove('active');
+    render();
+    window.scrollTo(0, 0);
+    showToast(t('loaded'));
+  }
+  function deleteHistoryEntry(idx) {
+    var history = getHistory();
+    history.splice(idx, 1);
+    setHistory(history);
+    renderHistoryList();
+    showToast(t('deleted'));
+  }
+  function renderHistoryList() {
+    var container = document.getElementById('history-list-container');
+    var history = getHistory();
+    if (!history.length) { container.innerHTML = '<div class="empty-history">' + t('emptyHistory') + '</div>'; return; }
+    var html = '<div class="history-list">';
+    history.forEach(function (entry, idx) {
+      var cl = findChecklist(entry.checklist) || CHECKLISTS[0];
+      var st = getStats(itemsOf(cl), entry.itemStatuses || {});
+      html += '<div class="history-item"><div class="history-info">' +
+        '<h3>' + escapeHtml(entry.name || '') + '</h3>' +
+        '<p><span class="hist-dept">' + escapeHtml(cl.name) + '</span> ' + (entry.date || '') + ' | ' +
+          st.compliant + ' ' + t('compliantShort') + ', ' + st.noncompliant + ' ' + t('noncompliantShort') + ', ' + st.na + ' ' + t('naShort') +
+          ' | ' + st.done + '/' + st.total + '</p>' +
+        '</div><div class="history-actions">' +
+        '<button class="btn-load" data-load-history="' + idx + '">' + t('load') + '</button>' +
+        '<button class="btn-delete" data-delete-history="' + idx + '">' + t('delete') + '</button>' +
+        '</div></div>';
+    });
+    container.innerHTML = html + '</div>';
+  }
+  function resetState() {
+    state.itemStatuses = {};
+    state.itemComments = {};
+    state.commentVisible = {};
+    state.detailsVisible = {};
+    state.elevatorInfo = { inspectionDate: new Date().toISOString().split('T')[0] };
+    state.collapsedSections = {};
+    state.collapsedSubsections = {};
+    state.filter = 'all';
+    state.searchQuery = '';
+    state.readonlyMode = false;
+    state.scrollPosition = 0;
+    setActiveChecklist(state.activeChecklist);
+    saveState();
+  }
+
+  // ===================== UI SIZE / TABLET CONTROLS =====================
+  var uiPrefs = { scale: 1, stickyHeader: true };
+  var UI_TXT = { title: 'Интерфейс ўлчами', reset: 'Қайта', pinOff: 'Сарлавҳа маҳкамланмаган', pinOn: 'Сарлавҳа маҳкамланган' };
+  function loadUiPrefs() {
+    try {
+      var p = JSON.parse(localStorage.getItem(UI_KEY));
+      if (p && typeof p.scale === 'number') uiPrefs.scale = Math.min(1.8, Math.max(0.6, p.scale));
+      if (p && typeof p.stickyHeader === 'boolean') uiPrefs.stickyHeader = p.stickyHeader;
+    } catch (e) { /* */ }
+  }
+  function saveUiPrefs() { try { localStorage.setItem(UI_KEY, JSON.stringify(uiPrefs)); } catch (e) { /* */ } }
+  function updateStickyTop() {
+    var h = document.getElementById('app-header');
+    document.documentElement.style.setProperty('--sticky-top', ((uiPrefs.stickyHeader && h) ? h.offsetHeight : 0) + 'px');
+  }
+  function applyUiPrefs() {
+    var root = document.documentElement;
+    root.style.setProperty('--ui-scale', uiPrefs.scale);
+    root.classList.toggle('header-free', !uiPrefs.stickyHeader);
+    updateStickyTop();
+  }
+  function setUiScale(v) {
+    uiPrefs.scale = Math.round(Math.min(1.8, Math.max(0.6, v)) * 100) / 100;
+    saveUiPrefs(); applyUiPrefs(); setTimeout(updateStickyTop, 50); refreshUiPanel();
+  }
+  function refreshUiPanel() {
+    var p = document.getElementById('ui-panel');
+    if (!p) return;
+    p.querySelector('.ui-title-text').textContent = UI_TXT.title;
+    p.querySelector('.ui-val').textContent = Math.round(uiPrefs.scale * 100) + '%';
+    p.querySelector('input[type=range]').value = Math.round(uiPrefs.scale * 100);
+    p.querySelector('[data-ui-reset]').textContent = UI_TXT.reset;
+    var tg = p.querySelector('[data-ui-pin]');
+    tg.textContent = uiPrefs.stickyHeader ? UI_TXT.pinOn : UI_TXT.pinOff;
+    tg.classList.toggle('on', uiPrefs.stickyHeader);
+    [].forEach.call(p.querySelectorAll('[data-ui-preset]'), function (b) {
+      b.classList.toggle('on', Math.abs(parseFloat(b.getAttribute('data-ui-preset')) - uiPrefs.scale) < 0.001);
+    });
+  }
+  function setupUiControl() {
+    var fab = document.createElement('button');
+    fab.id = 'ui-fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'UI size');
+    fab.innerHTML = 'A<span style="font-size:14px">A</span>';
+    var panel = document.createElement('div');
+    panel.id = 'ui-panel';
+    panel.innerHTML =
+      '<div class="ui-title"><span class="ui-title-text"></span><span class="ui-val"></span></div>' +
+      '<div class="ui-row"><button type="button" data-ui-step="-0.05">&minus;</button>' +
+      '<input type="range" min="60" max="180" step="5">' +
+      '<button type="button" data-ui-step="0.05">+</button></div>' +
+      '<div class="ui-row ui-presets">' +
+      '<button type="button" data-ui-preset="0.85">S</button><button type="button" data-ui-preset="1">M</button>' +
+      '<button type="button" data-ui-preset="1.25">L</button><button type="button" data-ui-preset="1.5">XL</button>' +
+      '<button type="button" data-ui-reset="1"></button></div>' +
+      '<div class="ui-row"><button type="button" class="ui-toggle" data-ui-pin="1"></button></div>';
+    document.body.appendChild(panel);
+    document.body.appendChild(fab);
+    fab.addEventListener('click', function (e) { e.stopPropagation(); panel.classList.toggle('open'); refreshUiPanel(); });
+    panel.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-ui-step')) setUiScale(uiPrefs.scale + parseFloat(b.getAttribute('data-ui-step')));
+      else if (b.hasAttribute('data-ui-preset')) setUiScale(parseFloat(b.getAttribute('data-ui-preset')));
+      else if (b.hasAttribute('data-ui-reset')) setUiScale(1);
+      else if (b.hasAttribute('data-ui-pin')) { uiPrefs.stickyHeader = !uiPrefs.stickyHeader; saveUiPrefs(); applyUiPrefs(); refreshUiPanel(); }
+    });
+    panel.querySelector('input[type=range]').addEventListener('input', function (e) { setUiScale(parseInt(e.target.value, 10) / 100); });
+    document.addEventListener('click', function (e) { if (panel.classList.contains('open') && !panel.contains(e.target)) panel.classList.remove('open'); });
+    window.addEventListener('resize', updateStickyTop);
+    window.addEventListener('orientationchange', function () { setTimeout(updateStickyTop, 200); });
+    refreshUiPanel();
+  }
+
+  loadUiPrefs();
+  applyUiPrefs();
+
+  // ===================== INIT =====================
+  function init() {
+    loadState();
+    // Allow deep links: ?cl=davriy-electr or #davriy-electr
+    var m = (location.search + location.hash).match(/(dastlabki|davriy)-[a-z]+/);
+    if (m && findChecklist(m[0])) state.activeChecklist = m[0];
+    setActiveChecklist(state.activeChecklist);
+    if (!state.elevatorInfo.inspectionDate) state.elevatorInfo.inspectionDate = new Date().toISOString().split('T')[0];
+    render();
+    setupEventDelegation();
+    setupUiControl();
+    if (state.scrollPosition) setTimeout(function () { window.scrollTo(0, state.scrollPosition); }, 0);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveState(); });
+    window.addEventListener('beforeunload', saveState);
+    window.addEventListener('pagehide', saveState);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();

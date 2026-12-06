@@ -90,10 +90,11 @@
     detailsVisible: {},
     collapsedSections: {},
     collapsedSubsections: {},
-    elevatorInfoCollapsed: false,
+    elevatorInfoCollapsed: true,
     showHints: false
   };
   let confirmCallback = null;
+  let headerCompact = false;
 
   // ===================== ACTIVE CHECKLIST =====================
   let ACTIVE = null;        // current checklist object
@@ -245,7 +246,7 @@
         '<span class="tab-progress">' + ss.done + '/' + ss.total + '</span></button>';
     });
 
-    return '<header id="app-header">' +
+    return '<header id="app-header"' + (headerCompact ? ' class="compact"' : '') + '>' +
       '<div class="header-top">' +
         '<div class="app-title">' + escapeHtml(CFG.liftName) + ' — ' + t('appTitle') + '</div>' +
         '<div class="header-actions">' +
@@ -265,7 +266,7 @@
         '<div class="filter-buttons">' + filterButtonsHtml(stats) + '</div>' +
       '</div>' +
       '<div class="section-nav">' + tabsHtml + '</div>' +
-    '</header>';
+    '</header><div id="header-spacer"></div>';
   }
 
   function legendHtml() {
@@ -329,7 +330,8 @@
     var allC = items.length > 0 && items.every(function (it) { return state.itemStatuses[it.key] === 'compliant'; });
     var anyUnchecked = items.some(function (it) { return !state.itemStatuses[it.key]; });
     if (!allC && !anyUnchecked) return '';
-    return '<button class="btn-select-all" ' + attr + '="' + keyVal + '">' + (allC ? t('clearAll') : t('markRest')) + '</button>';
+    var lbl = allC ? t('clearAll') : t('markRest');
+    return '<button class="btn-select-all" ' + attr + '="' + keyVal + '" title="' + escapeHtml(lbl) + '"><span class="bs-ico">' + (allC ? '&#8634;' : '&#10003;&#10003;') + '</span><span class="bs-lbl">' + lbl + '</span></button>';
   }
 
   function buildSubsectionHtml(sub, forceOpen) {
@@ -366,7 +368,7 @@
 
     var html = '<div class="section-block' + (isCollapsed ? ' collapsed' : '') + '" id="section-' + section.num + '">' +
       '<div class="section-header" data-section-toggle="' + section.key + '">' +
-        '<h2><span class="section-num">' + section.num + '</span><span class="section-title-text"><b>' + section.num + '-' + t('stage').toUpperCase() + '.</b> ' + escapeHtml(section.title) + '</span></h2>' +
+        '<h2 title="' + escapeHtml(section.title) + '"><span class="section-num">' + section.num + '</span><span class="section-title-text"><b>' + section.num + '-' + t('stage').toUpperCase() + '.</b> ' + escapeHtml(section.title) + '</span></h2>' +
         '<div class="section-header-right">' +
           '<span class="section-progress">' + stats.done + '/' + stats.total + ' | ' + stats.noncompliant + ' ' + t('noncompliantShort') + '</span>' +
           bulkButton(items, 'data-select-all-section', section.key) +
@@ -374,6 +376,7 @@
         '</div>' +
       '</div>' +
       '<div class="section-body">' +
+      '<div class="stage-title">' + escapeHtml(section.title) + '</div>' +
       (section.note ? '<div class="stage-note">&#9888;&#65039; ' + escapeHtml(section.note) + '</div>' : '');
     for (var i = 0; i < section.subsections.length; i++) html += buildSubsectionHtml(section.subsections[i], isFiltering);
     html += '</div></div>';
@@ -557,6 +560,7 @@
       buildPrintAndBannerHtml() + buildMainContentHtml();
     document.title = CFG.liftName + ' — ' + ACTIVE.name;
     updateStickyTop();
+    observeHeader();
     var modalsEl = document.getElementById('modals');
     if (!modalsEl.querySelector('.modal-overlay.active')) renderModals();
   }
@@ -928,9 +932,14 @@
     } catch (e) { /* */ }
   }
   function saveUiPrefs() { try { localStorage.setItem(UI_KEY, JSON.stringify(uiPrefs)); } catch (e) { /* */ } }
+  // The header is position:fixed; a spacer keeps the room for its full size, so shrinking it
+  // never moves the page content (otherwise scrolling would jump and the header would flicker).
   function updateStickyTop() {
     var h = document.getElementById('app-header');
-    document.documentElement.style.setProperty('--sticky-top', ((uiPrefs.stickyHeader && h) ? h.offsetHeight : 0) + 'px');
+    var sp = document.getElementById('header-spacer');
+    if (!h) return;
+    if (sp && !headerCompact) sp.style.height = h.offsetHeight + 'px';
+    document.documentElement.style.setProperty('--sticky-top', (uiPrefs.stickyHeader ? h.offsetHeight : 0) + 'px');
   }
   function applyUiPrefs() {
     var root = document.documentElement;
@@ -956,6 +965,44 @@
       b.classList.toggle('on', Math.abs(parseFloat(b.getAttribute('data-ui-preset')) - uiPrefs.scale) < 0.001);
     });
   }
+  // Header shrinks while scrolling down (only department switch + stage tabs stay),
+  // and comes back in full as soon as the user scrolls up or reaches the top.
+  var headerRO = null;
+  function observeHeader() {
+    var h = document.getElementById('app-header');
+    if (headerRO && h) { headerRO.disconnect(); headerRO.observe(h); }
+  }
+  function setupCompactHeader() {
+    var lastY = window.scrollY, ticking = false, lockUntil = 0;
+    function apply(c) {
+      if (!uiPrefs.stickyHeader) c = false;
+      if (c === headerCompact) return;
+      lockUntil = Date.now() + 250;
+      headerCompact = c;
+      var h = document.getElementById('app-header');
+      if (h) h.classList.toggle('compact', c);
+      updateStickyTop();
+      requestAnimationFrame(updateStickyTop);
+    }
+    window.addEventListener('scroll', function () {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(function () {
+        ticking = false;
+        var y = window.scrollY, dy = y - lastY;
+        if (Date.now() < lockUntil) { lastY = y; return; }
+        var ae = document.activeElement;
+        if (ae && ae.id === 'search-input') { lastY = y; return; }
+        if (y < 60) apply(false);
+        else if (dy > 12) apply(true);
+        else if (dy < -40) apply(false);
+        if (Math.abs(dy) > 12) lastY = y;
+      });
+    }, { passive: true });
+    if (window.ResizeObserver) headerRO = new ResizeObserver(function () { updateStickyTop(); });
+    observeHeader();
+  }
+
   function setupUiControl() {
     var fab = document.createElement('button');
     fab.id = 'ui-fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'UI size');
@@ -1005,6 +1052,7 @@
     render();
     setupEventDelegation();
     setupUiControl();
+    setupCompactHeader();
     if (state.scrollPosition) setTimeout(function () { window.scrollTo(0, state.scrollPosition); }, 0);
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveState(); });
     window.addEventListener('beforeunload', saveState);

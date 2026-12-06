@@ -46,7 +46,7 @@ def parse(path):
             continue
         m = re.match(r'^(\d+)-объект\.\s*(.*)$', a, re.S)
         if m:
-            t = re.sub(r'\s*\(\d+\s*банд\)\s*$', '', m.group(2).strip())
+            t = re.sub(r'\s*\(\d+\s*банд\)\.?\s*$', '', m.group(2).strip())
             sub = {'num': m.group(1), 'title': t, 'items': []}
             sec['subsections'].append(sub)
             continue

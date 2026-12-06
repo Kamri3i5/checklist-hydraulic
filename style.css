@@ -1433,3 +1433,60 @@ html.header-free .section-header { top: 0; }
 }
 .print-sign { display: none; }
 .section-progress { white-space: nowrap; }
+
+/* ============================================================
+   v2.1: more working space — compact header on scroll,
+   one-line stage headers, smaller floating button
+   ============================================================ */
+#app-header { transition: box-shadow .2s; }
+.header-top { padding: 0.4rem 1rem; }
+.header-actions button { min-height: 2.5rem !important; padding: 0.3rem 0.9rem !important; font-size: 0.9rem !important; }
+.dept-switch { padding: 0.4rem 1rem; }
+.dept-btn { min-height: 2.9rem; }
+.search-filter-bar { padding-top: 0.4rem; padding-bottom: 0.4rem; }
+.search-box input, .filter-btn { min-height: 2.5rem !important; }
+.section-tab { min-height: 2.6rem !important; padding: 0.35rem 1rem !important; }
+
+#app-header.compact .header-top,
+#app-header.compact .search-filter-bar,
+#app-header.compact .progress-stats { display: none; }
+#app-header.compact .dept-switch { padding: 0.3rem 0.75rem; gap: 0.4rem; }
+#app-header.compact .dept-btn { min-height: 2.1rem; flex-direction: row; gap: 0.5rem; padding: 0.2rem 0.6rem; border-width: 0.0625rem; border-radius: 0.5rem; }
+#app-header.compact .dept-btn .dept-name { font-size: 0.85rem; }
+#app-header.compact .dept-btn .dept-sub { font-size: 0.72rem; margin: 0; }
+#app-header.compact .progress-bar-container { padding: 0; }
+#app-header.compact .progress-bar-track { height: 0.2rem; border-radius: 0; }
+#app-header.compact .section-tab { min-height: 2.1rem !important; padding: 0.2rem 0.8rem !important; font-size: 0.82rem !important; }
+
+/* stage header: one line, full title inside the stage */
+.section-header { padding: 0.45rem 0.75rem; gap: 0.5rem; }
+.section-header h2 { min-width: 0; flex: 1; align-items: center; }
+.section-title-text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.9rem; }
+.section-header .btn-select-all { min-height: 2rem; padding: 0.2rem 0.6rem; font-size: 0.78rem; }
+.section-header-right { flex-shrink: 0; gap: 0.5rem; }
+.stage-title { margin: 0.6rem 0.75rem 0; font-weight: 700; font-size: 0.9rem; color: var(--gray-800); line-height: 1.4; }
+
+/* floating size button: smaller, out of the way of the status buttons */
+#ui-fab { left: 12px; right: auto; bottom: 12px; width: 44px; height: 44px; border-radius: 22px; font-size: 15px; opacity: .75; }
+#ui-panel { left: 12px; right: auto; bottom: 64px; }
+
+@media (max-width: 768px) {
+  .section-progress { display: none; }
+  .header-top { padding: 0.35rem 0.75rem; }
+  .app-title { width: 100%; }
+  .header-actions { width: 100%; justify-content: stretch; gap: 0.35rem; }
+  .header-actions button { flex: 1; padding: 0.3rem 0.4rem !important; font-size: 0.82rem !important; }
+  .filter-buttons { flex-wrap: nowrap; overflow-x: auto; }
+  .filter-btn { flex: 0 0 auto; }
+  #app-header.compact .dept-btn .dept-sub { display: none; }
+}
+#app-header { position: fixed; top: 0; left: 0; right: 0; }
+html.header-free #app-header { position: absolute; }
+.btn-select-all .bs-ico { display: none; }
+@media (max-width: 768px) {
+  .btn-select-all { min-width: 2.6rem; padding: 0.2rem 0.5rem !important; }
+  .btn-select-all .bs-ico { display: inline; font-weight: 700; }
+  .btn-select-all .bs-lbl { display: none; }
+  .subsection-header { padding-left: 0.6rem; padding-right: 0.6rem; }
+  .subsection-header-right { gap: 0.35rem; }
+}

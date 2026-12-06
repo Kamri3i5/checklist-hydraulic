@@ -1504,3 +1504,24 @@ html.header-free #app-header { position: absolute; }
   .dept-btn { min-height: 2.6rem; }
   .dept-btn .dept-sub { font-size: 0.7rem; }
 }
+
+/* pull-down handle under the compact header */
+.header-handle { display: none; }
+#app-header.compact .header-handle {
+  display: flex; justify-content: center; align-items: center;
+  height: 1rem; cursor: grab; touch-action: none; background: var(--gray-50);
+}
+#app-header.compact .header-handle span { width: 2.6rem; height: 0.28rem; border-radius: 1rem; background: var(--gray-300); }
+#app-header.compact .header-handle:hover span { background: var(--gray-400); }
+
+/* back to top */
+#to-top {
+  position: fixed; right: 12px; bottom: 12px; z-index: 899;
+  width: 44px; height: 44px; border-radius: 22px; border: none;
+  background: var(--primary); color: #fff; font-size: 22px; font-weight: 700; line-height: 1;
+  box-shadow: 0 4px 14px rgba(0,0,0,.3); cursor: pointer;
+  opacity: 0; transform: translateY(16px); pointer-events: none; transition: opacity .2s, transform .2s;
+}
+#to-top.visible { opacity: .85; transform: none; pointer-events: auto; }
+#to-top:hover { opacity: 1; }
+@media print { #to-top, .header-handle { display: none !important; } }

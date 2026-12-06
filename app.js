@@ -58,6 +58,8 @@
     method: 'Текшириш усули',
     tools: 'Ўлчаш воситалари',
     notes: 'Изоҳлар',
+    toTop: 'Юқорига',
+    showHeader: 'Менюни очиш (пастга тортинг)',
     workList: 'Ишлар рўйхати (текширилиши лозим бўлган талаб)',
     printSign: 'Инспектор: ______________ /__________/            ИО раҳбари: ______________ /__________/',
     legend: 'Нуқсон тоифаси:',
@@ -122,6 +124,8 @@
     method: 'Метод проверки',
     tools: 'Средства измерений',
     notes: 'Примечания',
+    toTop: 'Наверх',
+    showHeader: 'Показать меню (потяните вниз)',
     workList: 'Перечень работ (требование, подлежащее проверке)',
     printSign: 'Инспектор: ______________ /__________/            Руководитель ОИ: ______________ /__________/',
     legend: 'Категория дефекта:',
@@ -343,6 +347,7 @@
         '<div class="filter-buttons">' + filterButtonsHtml(stats) + '</div>' +
       '</div>' +
       '<div class="section-nav">' + tabsHtml + '</div>' +
+      '<div class="header-handle" title="' + t('showHeader') + '"><span></span></div>' +
     '</header><div id="header-spacer"></div>';
   }
 
@@ -1108,36 +1113,85 @@
     var h = document.getElementById('app-header');
     if (headerRO && h) { headerRO.disconnect(); headerRO.observe(h); }
   }
+  // Compact header: while scrolling down only the department switch + stage tabs stay.
+  // It comes back in full when scrolling up, at the top of the page, or when the user
+  // taps / pulls down the handle under the compact header.
+  var hdr = { lastY: 0, lockUntil: 0, manualAt: -1 };
+  function setHeaderCompact(c) {
+    if (!uiPrefs.stickyHeader) c = false;
+    if (c === headerCompact) return;
+    hdr.lockUntil = Date.now() + 250;
+    headerCompact = c;
+    var h = document.getElementById('app-header');
+    if (h) h.classList.toggle('compact', c);
+    updateStickyTop();
+    requestAnimationFrame(updateStickyTop);
+  }
+  function expandHeaderManually() {
+    hdr.manualAt = window.scrollY;   // stays open until the user scrolls down a bit more
+    hdr.lastY = window.scrollY;
+    setHeaderCompact(false);
+  }
+
   function setupCompactHeader() {
-    var lastY = window.scrollY, ticking = false, lockUntil = 0;
-    function apply(c) {
-      if (!uiPrefs.stickyHeader) c = false;
-      if (c === headerCompact) return;
-      lockUntil = Date.now() + 250;
-      headerCompact = c;
-      var h = document.getElementById('app-header');
-      if (h) h.classList.toggle('compact', c);
-      updateStickyTop();
-      requestAnimationFrame(updateStickyTop);
-    }
+    var ticking = false;
+    hdr.lastY = window.scrollY;
     window.addEventListener('scroll', function () {
       if (ticking) return;
       ticking = true;
       requestAnimationFrame(function () {
         ticking = false;
-        var y = window.scrollY, dy = y - lastY;
-        if (y < 60) { lockUntil = 0; apply(false); lastY = y; return; }
-        if (Date.now() < lockUntil) { lastY = y; return; }
+        var y = window.scrollY, dy = y - hdr.lastY;
+        updateToTop(y);
+        if (y < 60) { hdr.lockUntil = 0; hdr.manualAt = -1; setHeaderCompact(false); hdr.lastY = y; return; }
+        if (Date.now() < hdr.lockUntil) { hdr.lastY = y; return; }
         var ae = document.activeElement;
-        if (ae && ae.id === 'search-input') { lastY = y; return; }
-        if (y < 60) apply(false);
-        else if (dy > 12) apply(true);
-        else if (dy < -40) apply(false);
-        if (Math.abs(dy) > 12) lastY = y;
+        if (ae && ae.id === 'search-input') { hdr.lastY = y; return; }
+        if (hdr.manualAt >= 0) {
+          if (Math.abs(y - hdr.manualAt) < 150) return;
+          hdr.manualAt = -1; hdr.lastY = y;
+        }
+        if (dy > 12) setHeaderCompact(true);
+        else if (dy < -40) setHeaderCompact(false);
+        if (Math.abs(dy) > 12) hdr.lastY = y;
       });
     }, { passive: true });
     if (window.ResizeObserver) headerRO = new ResizeObserver(function () { updateStickyTop(); });
     observeHeader();
+
+    // Tap or pull down on the handle (or on the empty part of the compact header) → full header.
+    var startY = null;
+    document.addEventListener('pointerdown', function (e) {
+      var h = e.target.closest && e.target.closest('#app-header');
+      if (!h || !headerCompact) return;
+      if (e.target.closest('.header-handle')) { startY = e.clientY; return; }
+      if (!e.target.closest('button, input, a')) startY = e.clientY;
+    });
+    document.addEventListener('pointermove', function (e) {
+      if (startY === null) return;
+      if (e.clientY - startY > 25) { startY = null; expandHeaderManually(); }
+    });
+    document.addEventListener('pointerup', function (e) {
+      if (startY === null) return;
+      var tap = Math.abs(e.clientY - startY) < 6 && e.target.closest && e.target.closest('.header-handle');
+      startY = null;
+      if (tap) expandHeaderManually();
+    });
+    document.addEventListener('pointercancel', function () { startY = null; });
+
+    // "Back to top" button
+    var tt = document.createElement('button');
+    tt.id = 'to-top'; tt.type = 'button';
+    tt.innerHTML = '&#8593;';
+    tt.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    document.body.appendChild(tt);
+    updateToTop(window.scrollY);
+  }
+  function updateToTop(y) {
+    var tt = document.getElementById('to-top');
+    if (!tt) return;
+    tt.classList.toggle('visible', y > 600);
+    tt.title = t('toTop'); tt.setAttribute('aria-label', t('toTop'));
   }
 
   function setupUiControl() {

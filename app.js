@@ -5,7 +5,7 @@
   'use strict';
 
   // ===================== TEXTS (Uzbek, Cyrillic) =====================
-  const TXT = {
+  const TXT_UZ = {
     appTitle: 'чек-лист',
     elevatorInfo: 'Лифт ҳақида маълумот',
     search: 'Матн, банд ёки норматив бўйича қидириш...',
@@ -69,7 +69,79 @@
     sevRedFull: 'Қизил — хавфли нуқсон (ВМҚ №431, 75-банд: қизил ёрлиқ «хавфли», фойдаланиш тақиқланади)',
     sevNone: 'Рангсиз — банд FR.004 да йўқ'
   };
-  function t(k) { return TXT[k] || k; }
+  const TXT_RU = {
+    appTitle: 'чек-лист',
+    elevatorInfo: 'Информация о лифте',
+    search: 'Поиск по тексту, пункту или нормативу...',
+    all: 'Все',
+    unchecked: 'Не проверено',
+    noncompliant: 'Не соответствует',
+    compliant: 'Соответствует',
+    na: 'Не применимо',
+    compliantShort: 'Соотв.',
+    noncompliantShort: 'Не соотв.',
+    naShort: 'Не прим.',
+    uncheckedShort: 'Не пров.',
+    markRest: 'Остальные «соотв.»',
+    clearAll: 'Сбросить',
+    comment: 'Примечание (что выявлено)',
+    details: 'Подробнее',
+    print: 'Печать',
+    history: 'История',
+    save: 'Сохранить',
+    newInspection: 'Новая проверка',
+    historyTitle: 'История проверок',
+    load: 'Открыть',
+    delete: 'Удалить',
+    emptyHistory: 'История проверок пуста',
+    confirmNew: 'Начать новую проверку? Текущие данные будут сохранены в историю.',
+    confirmDelete: 'Удалить эту проверку из истории?',
+    yes: 'Да',
+    no: 'Нет',
+    cancel: 'Отмена',
+    saved: 'Проверка сохранена',
+    loaded: 'Проверка открыта',
+    deleted: 'Проверка удалена',
+    readonlyMode: 'Режим просмотра (запись из истории)',
+    exitReadonly: 'Вернуться к текущей',
+    passRate: 'Соответствие',
+    noResults: 'Ничего не найдено',
+    stage: 'Этап',
+    object: 'объект',
+    printTitle: 'Акт технического осмотра лифта',
+    printSummary: 'Сводка результатов',
+    totalItems: 'Всего пунктов',
+    enterName: 'Введите название для сохранения',
+    inspectionName: 'Название проверки',
+    ok: 'OK',
+    hintsToggle: '? Пояснения к полям',
+    hintAria: 'Пояснение',
+    band: 'Пункт',
+    src: 'Источник требования',
+    norm: 'Пункт нормативного документа, действующего в Узбекистане',
+    method: 'Метод проверки',
+    tools: 'Средства измерений',
+    notes: 'Примечания',
+    workList: 'Перечень работ (требование, подлежащее проверке)',
+    printSign: 'Инспектор: ______________ /__________/            Руководитель ОИ: ______________ /__________/',
+    legend: 'Категория дефекта:',
+    sevBlue: 'лёгкий дефект',
+    sevYellow: 'дефект',
+    sevRed: 'опасный',
+    sevBlueFull: 'Синий — лёгкий дефект (ПКМ №431, п. 83: синяя бирка «частично неисправен»)',
+    sevYellowFull: 'Жёлтый — дефект (ПКМ №431, п. 78: жёлтая бирка «неисправен», устранить в течение 30 дней)',
+    sevRedFull: 'Красный — опасный дефект (ПКМ №431, п. 75: красная бирка «опасно», эксплуатация запрещена)',
+    sevNone: 'Без цвета — пункта нет в FR.004'
+  };
+  function t(k) { var d = state.lang === 'ru' ? TXT_RU : TXT_UZ; return d[k] || TXT_UZ[k] || k; }
+  // Localised field of a data object: Russian lives in obj.ru, Uzbek is the base.
+  function L(obj, f) { return (state.lang === 'ru' && obj.ru && obj.ru[f]) || obj[f]; }
+  function stageLabel(num, upper) {
+    var s = state.lang === 'ru' ? 'Этап ' + num : num + '-босқич';
+    return upper ? s.toUpperCase() : s;
+  }
+  function liftName() { return state.lang === 'ru' ? (CFG.liftNameRu || CFG.liftName) : CFG.liftName; }
+  function applyLang() { document.documentElement.lang = state.lang === 'ru' ? 'ru' : 'uz'; }
 
   const CFG = (typeof APP_CONFIG !== 'undefined') ? APP_CONFIG : { liftName: 'Лифт', storagePrefix: 'checklist' };
   const STORAGE_KEY = CFG.storagePrefix + '_state';
@@ -78,6 +150,7 @@
 
   // ===================== STATE =====================
   let state = {
+    lang: 'uz',
     activeChecklist: CHECKLISTS[0].id,
     filter: 'all',
     searchQuery: '',
@@ -191,7 +264,7 @@
     if (state.filter === 'red' && item.color !== 'red') return false;
     if (state.searchQuery) {
       var q = state.searchQuery.toLowerCase();
-      var hay = (item.text + ' ' + item.num + ' ' + item.band + ' ' + item.norm + ' ' + item.src).toLowerCase();
+      var hay = (L(item, 'text') + ' ' + item.num + ' ' + item.band + ' ' + L(item, 'norm') + ' ' + L(item, 'src')).toLowerCase();
       if (hay.indexOf(q) === -1) return false;
     }
     return true;
@@ -212,8 +285,8 @@
     CHECKLISTS.forEach(function (cl) {
       var st = getStats(itemsOf(cl));
       h += '<button class="dept-btn' + (cl.id === state.activeChecklist ? ' active' : '') + '" data-checklist="' + cl.id + '">' +
-        '<span class="dept-name">' + escapeHtml(cl.name) + '</span>' +
-        '<span class="dept-sub">' + escapeHtml(cl.sub) + ' · ' + st.done + '/' + st.total + '</span></button>';
+        '<span class="dept-name">' + escapeHtml(L(cl, 'name')) + '</span>' +
+        '<span class="dept-sub">' + escapeHtml(L(cl, 'sub')) + ' · ' + st.done + '/' + st.total + '</span></button>';
     });
     return '<div class="dept-switch" role="tablist">' + h + '</div>';
   }
@@ -242,14 +315,18 @@
     CHECKLIST_DATA.forEach(function (section) {
       var ss = getStats(sectionItems(section));
       tabsHtml += '<button class="section-tab" data-section="' + section.num + '">' +
-        '<span>' + section.num + '-' + t('stage').toLowerCase() + '</span>' +
+        '<span>' + stageLabel(section.num) + '</span>' +
         '<span class="tab-progress">' + ss.done + '/' + ss.total + '</span></button>';
     });
 
     return '<header id="app-header"' + (headerCompact ? ' class="compact"' : '') + '>' +
       '<div class="header-top">' +
-        '<div class="app-title">' + escapeHtml(CFG.liftName) + ' — ' + t('appTitle') + '</div>' +
+        '<div class="app-title">' + escapeHtml(liftName()) + ' — ' + t('appTitle') + '</div>' +
         '<div class="header-actions">' +
+          '<div class="lang-switch" role="group" aria-label="Til / Язык">' +
+            '<button type="button" data-lang="uz" class="' + (state.lang !== 'ru' ? 'on' : '') + '">UZ</button>' +
+            '<button type="button" data-lang="ru" class="' + (state.lang === 'ru' ? 'on' : '') + '">RU</button>' +
+          '</div>' +
           '<button id="btn-save" class="btn-success">' + t('save') + '</button>' +
           '<button id="btn-history">' + t('history') + '</button>' +
           '<button id="btn-new">' + t('newInspection') + '</button>' +
@@ -293,13 +370,13 @@
     var sevTitle = item.color === 'blue' ? t('sevBlueFull') : item.color === 'yellow' ? t('sevYellowFull') : item.color === 'red' ? t('sevRedFull') : t('sevNone');
 
     var meta = '';
-    if (item.method) meta += '<span class="meta-chip">' + escapeHtml(item.method) + '</span>';
-    if (item.tools) meta += '<span class="meta-chip tools">&#128208; ' + escapeHtml(item.tools) + '</span>';
+    if (item.method) meta += '<span class="meta-chip">' + escapeHtml(L(item, 'method')) + '</span>';
+    if (item.tools) meta += '<span class="meta-chip tools">&#128208; ' + escapeHtml(L(item, 'tools')) + '</span>';
 
     var html = '<div class="check-item sev-' + (item.color || 'none') + sc + '" data-item="' + key + '">' +
       '<span class="item-num" title="' + escapeHtml(sevTitle) + '"><span class="sev-dot ' + (item.color || 'none') + '"></span>' + item.num +
         (item.band ? '<span class="item-band">' + highlightText(item.band, q) + '</span>' : '') + '</span>' +
-      '<span class="item-text">' + highlightText(item.text, q) +
+      '<span class="item-text">' + highlightText(L(item, 'text'), q) +
         (meta ? '<span class="item-meta">' + meta + '</span>' : '') +
         '<span class="item-status-print">' + (status ? '[ ' + statusLabel(status) + ' ]' : '') + '</span>' +
       '</span>' +
@@ -314,8 +391,8 @@
     html += '</div></div>';
 
     html += '<div class="item-details' + (detVis ? ' visible' : '') + '" data-details-area="' + key + '">' +
-      (item.norm ? '<div class="det-row"><div class="det-label">' + t('norm') + '</div><div class="det-val">' + nl2br(item.norm) + '</div></div>' : '') +
-      (item.src ? '<div class="det-row"><div class="det-label">' + t('src') + '</div><div class="det-val">' + nl2br(item.src) + '</div></div>' : '') +
+      (item.norm ? '<div class="det-row"><div class="det-label">' + t('norm') + '</div><div class="det-val">' + nl2br(L(item, 'norm')) + '</div></div>' : '') +
+      (item.src ? '<div class="det-row"><div class="det-label">' + t('src') + '</div><div class="det-val">' + nl2br(L(item, 'src')) + '</div></div>' : '') +
       '<div class="det-row"><div class="det-label">' + escapeHtml(sevTitle.split(' (')[0]) + '</div></div>' +
       '</div>';
 
@@ -346,7 +423,7 @@
       '<div class="subsection-header" data-subsection-toggle="' + sub.key + '">' +
         '<div class="subsection-header-left">' +
           '<span class="subsection-num">' + sub.num + '</span>' +
-          '<span class="subsection-title">' + escapeHtml(sub.title) + (hasRed ? ' <span class="sev-dot red small" title="' + escapeHtml(t('sevRedFull')) + '"></span>' : '') + '</span>' +
+          '<span class="subsection-title">' + escapeHtml(L(sub, 'title')) + (hasRed ? ' <span class="sev-dot red small" title="' + escapeHtml(t('sevRedFull')) + '"></span>' : '') + '</span>' +
         '</div>' +
         '<div class="subsection-header-right">' +
           '<span class="subsection-progress' + (stats.noncompliant ? ' has-nc' : '') + '">' + stats.done + '/' + stats.total + '</span>' +
@@ -368,7 +445,7 @@
 
     var html = '<div class="section-block' + (isCollapsed ? ' collapsed' : '') + '" id="section-' + section.num + '">' +
       '<div class="section-header" data-section-toggle="' + section.key + '">' +
-        '<h2 title="' + escapeHtml(section.title) + '"><span class="section-num">' + section.num + '</span><span class="section-title-text"><b>' + section.num + '-' + t('stage').toUpperCase() + '.</b> ' + escapeHtml(section.title) + '</span></h2>' +
+        '<h2 title="' + escapeHtml(L(section, 'title')) + '"><span class="section-num">' + section.num + '</span><span class="section-title-text"><b>' + stageLabel(section.num, true) + '.</b> ' + escapeHtml(L(section, 'title')) + '</span></h2>' +
         '<div class="section-header-right">' +
           '<span class="section-progress">' + stats.done + '/' + stats.total + ' | ' + stats.noncompliant + ' ' + t('noncompliantShort') + '</span>' +
           bulkButton(items, 'data-select-all-section', section.key) +
@@ -376,8 +453,8 @@
         '</div>' +
       '</div>' +
       '<div class="section-body">' +
-      '<div class="stage-title">' + escapeHtml(section.title) + '</div>' +
-      (section.note ? '<div class="stage-note">&#9888;&#65039; ' + escapeHtml(section.note) + '</div>' : '');
+      '<div class="stage-title">' + escapeHtml(L(section, 'title')) + '</div>' +
+      (L(section, 'note') ? '<div class="stage-note">&#9888;&#65039; ' + escapeHtml(L(section, 'note')) + '</div>' : '');
     for (var i = 0; i < section.subsections.length; i++) html += buildSubsectionHtml(section.subsections[i], isFiltering);
     html += '</div></div>';
     return html;
@@ -387,9 +464,9 @@
     var html = '';
     for (var i = 0; i < CHECKLIST_DATA.length; i++) html += buildSectionHtml(CHECKLIST_DATA[i]);
     if (!html) html = '<div class="no-results">' + t('noResults') + '</div>';
-    if (ACTIVE.footer && ACTIVE.footer.length && !state.searchQuery && state.filter === 'all') {
+    if (L(ACTIVE, 'footer') && L(ACTIVE, 'footer').length && !state.searchQuery && state.filter === 'all') {
       html += '<div class="footer-notes"><h3>' + t('notes') + '</h3>' +
-        ACTIVE.footer.map(function (n) { return '<p>' + nl2br(n) + '</p>'; }).join('') + '</div>';
+        L(ACTIVE, 'footer').map(function (n) { return '<p>' + nl2br(n) + '</p>'; }).join('') + '</div>';
     }
     return '<div class="main-content" id="main-content">' + html + '</div>';
   }
@@ -431,6 +508,45 @@
     ]}
   ];
 
+  // Russian captions for the report form (values are language-independent).
+  var INFO_RU = {
+    groups: ['ОТЧЁТ О ТЕХНИЧЕСКОМ ОСМОТРЕ ЛИФТА', 'ИНФОРМАЦИЯ О ЛИФТЕ', 'ИНФОРМАЦИЯ О ВЛАДЕЛЬЦЕ ЗДАНИЯ (СООРУЖЕНИЯ)',
+      'ИНФОРМАЦИЯ ОБ ОРГАНИЗАЦИИ, ОСУЩЕСТВЛЯЮЩЕЙ ТЕХНИЧЕСКОЕ ОБСЛУЖИВАНИЕ', 'ДОКУМЕНТЫ, СВЯЗАННЫЕ С ПОСТАВЩИКОМ И ТЕХНИЧЕСКИМ ОБСЛУЖИВАНИЕМ'],
+    fields: {
+      responsibleBody: ['Наименование ответственного органа', 'Орган, ответственный за лифт. Пишите так, как указано в регистрационных документах.'],
+      liftId: ['Идентификационный номер лифта', 'Идентификационный номер лифта из его документов или с таблички.'],
+      reportNo: ['№ отчёта / № повторного отчёта', 'Номер этого отчёта. Если осмотр повторный, укажите номер повторного отчёта.'],
+      inspectionDate: ['Дата технического осмотра', 'Дата, когда проводится осмотр. По умолчанию подставляется сегодняшняя.'],
+      inspectorName: ['Инспектор', 'ФИО того, кто проводит осмотр.'],
+      regNumber: ['Регистрационный номер', 'Регистрационный номер лифта из регистрационных документов.'],
+      regDate: ['Дата регистрации', 'Дата, когда лифт был зарегистрирован.'],
+      conformityMark: ['Национальный знак соответствия', 'Знак соответствия лифта, как он указан в документах.'],
+      standards: ['Стандарт / стандарты', 'Стандарт или стандарты, по которым лифт изготовлен и проверяется.'],
+      machineRoom: ['Машинное помещение', 'Выберите: лифт с машинным помещением или без него. Повторное нажатие снимает выбор.'],
+      serialNumber: ['Серийный номер лифта', 'Заводской (серийный) номер лифта с таблички.'],
+      capacity: ['Номинальная грузоподъёмность (кг)', 'Номинальная грузоподъёмность по табличке, в килограммах.'],
+      speed: ['Номинальная скорость движения лифта (м/с)', 'Номинальная скорость по табличке, в метрах в секунду.'],
+      address: ['Адрес объекта', 'Адрес здания или сооружения, где установлен лифт.'],
+      ownerAddress: ['Адрес', 'Адрес владельца здания (сооружения).'],
+      ownerPhone: ['Номер телефона', 'Контактный телефон владельца.'],
+      orgAddress: ['Адрес', 'Адрес организации, которая обслуживает лифт.'],
+      orgPhone: ['Номер телефона', 'Контактный телефон обслуживающей организации.'],
+      orgStaff: ['Сотрудники организации', 'ФИО и должности сотрудников, которые обслуживают этот лифт.'],
+      orgFunction: ['Выполняемая функция', 'Что именно делает организация: техническое обслуживание, ремонт и т. п.'],
+      declaration: ['Декларация', 'Номер и дата декларации (о соответствии) на лифт.'],
+      contract: ['Дата и срок действия договора', 'Когда заключён договор на техническое обслуживание и до какого числа действует.'],
+      conformityMarkNo: ['Номер знака соответствия', 'Номер знака соответствия из документов.']
+    },
+    options: { machineRoom: ['С машинным помещением', 'Без машинного помещения'] }
+  };
+  INFO_GROUPS.forEach(function (g, gi) {
+    g.ru = { title: INFO_RU.groups[gi] };
+    g.fields.forEach(function (f) {
+      var r = INFO_RU.fields[f.k];
+      if (r) f.ru = { label: r[0], hint: r[1], options: INFO_RU.options[f.k] };
+    });
+  });
+
   function infoVal(k) { return (state.elevatorInfo && state.elevatorInfo[k]) || ''; }
   function infoFilledCount() {
     var filled = 0, total = 0;
@@ -442,7 +558,7 @@
     var v = infoVal(f.k), id = 'info-' + f.k, ctl;
     if (f.type === 'choice') {
       ctl = '<div class="seg" role="group">' + f.options.map(function (o) {
-        return '<button type="button" class="seg-btn' + (v === o ? ' on' : '') + '" data-info-choice="' + f.k + '" data-value="' + escapeHtml(o) + '"' + (state.readonlyMode ? ' disabled' : '') + '>' + escapeHtml(o) + '</button>';
+        return '<button type="button" class="seg-btn' + (v === o ? ' on' : '') + '" data-info-choice="' + f.k + '" data-value="' + escapeHtml(o) + '"' + (state.readonlyMode ? ' disabled' : '') + '>' + escapeHtml((state.lang === 'ru' && f.ru && f.ru.options && f.ru.options[f.options.indexOf(o)]) || o) + '</button>';
       }).join('') + '</div>';
     } else {
       var type = f.type === 'date' ? 'date' : (f.type === 'tel' ? 'tel' : 'text');
@@ -450,15 +566,15 @@
       ctl = '<input type="' + type + '"' + mode + ' id="' + id + '" data-info="' + f.k + '" value="' + escapeHtml(v) + '" autocomplete="off"' + ro + '>';
     }
     return '<div class="field-group' + (f.wide ? ' wide' : '') + '">' +
-      '<div class="field-label"><label for="' + id + '">' + f.label + '</label>' +
+      '<div class="field-label"><label for="' + id + '">' + L(f, 'label') + '</label>' +
       '<button type="button" class="hint-btn" data-info-hint aria-label="' + t('hintAria') + '">?</button></div>' +
-      ctl + '<div class="field-hint">' + f.hint + '</div></div>';
+      ctl + '<div class="field-hint">' + L(f, 'hint') + '</div></div>';
   }
 
   function buildElevatorInfoHtml() {
     var ro = state.readonlyMode ? ' readonly' : '';
     var groups = INFO_GROUPS.map(function (g) {
-      return '<div class="info-group"><div class="info-group-title">' + g.title + '</div>' +
+      return '<div class="info-group"><div class="info-group-title">' + L(g, 'title') + '</div>' +
         '<div class="info-grid">' + g.fields.map(function (f) { return buildInfoField(f, ro); }).join('') + '</div></div>';
     }).join('');
     return '<div class="elevator-info' + (state.elevatorInfoCollapsed ? ' collapsed' : '') + (state.showHints ? ' show-hints' : '') + '" id="elevator-info">' +
@@ -476,15 +592,15 @@
     var h = '<table class="print-form">';
     INFO_GROUPS.forEach(function (g, gi) {
       if (gi === 0) {
-        h += '<tr class="pf-title"><td colspan="' + cols + '">' + g.title + '</td></tr><tr class="pf-lab">';
-        g.fields.forEach(function (f) { h += '<td>' + f.label + '</td>'; });
+        h += '<tr class="pf-title"><td colspan="' + cols + '">' + L(g, 'title') + '</td></tr><tr class="pf-lab">';
+        g.fields.forEach(function (f) { h += '<td>' + L(f, 'label') + '</td>'; });
         h += '</tr><tr class="pf-val">';
         g.fields.forEach(function (f) { h += '<td>' + (escapeHtml(infoVal(f.k)) || '&nbsp;') + '</td>'; });
         h += '</tr>';
       } else {
-        h += '<tr class="pf-title"><td colspan="' + cols + '">' + g.title + '</td></tr>';
+        h += '<tr class="pf-title"><td colspan="' + cols + '">' + L(g, 'title') + '</td></tr>';
         g.fields.forEach(function (f) {
-          h += '<tr><td class="pf-l" colspan="2">' + f.label + '</td><td colspan="' + (cols - 2) + '">' + (escapeHtml(infoVal(f.k)) || '&nbsp;') + '</td></tr>';
+          h += '<tr><td class="pf-l" colspan="2">' + L(f, 'label') + '</td><td colspan="' + (cols - 2) + '">' + (escapeHtml(infoVal(f.k)) || '&nbsp;') + '</td></tr>';
         });
       }
     });
@@ -502,7 +618,7 @@
           if (state.itemStatuses[it.key] !== 'noncompliant') return;
           rows += '<tr><td>' + escapeHtml(it.num) + '</td><td>' + escapeHtml(it.band) + '</td>' +
             '<td class="pf-sev ' + (it.color || 'none') + '"></td>' +
-            '<td class="pf-text">' + escapeHtml(it.text) + '<div class="pf-sub">' + sec.num + '-' + t('stage').toLowerCase() + ' / ' + ss.num + '. ' + escapeHtml(ss.title) + '</div></td>' +
+            '<td class="pf-text">' + escapeHtml(L(it, 'text')) + '<div class="pf-sub">' + stageLabel(sec.num) + ' / ' + ss.num + '. ' + escapeHtml(L(ss, 'title')) + '</div></td>' +
             '<td>' + escapeHtml(state.itemComments[it.key] || '') + '</td></tr>';
         });
       });
@@ -516,7 +632,7 @@
     var rows = '';
     CHECKLIST_DATA.forEach(function (sec) {
       var st = getStats(sectionItems(sec));
-      rows += '<tr><td class="ps-name">' + sec.num + '. ' + escapeHtml(sec.title) + '</td><td>' + st.total + '</td>' +
+      rows += '<tr><td class="ps-name">' + sec.num + '. ' + escapeHtml(L(sec, 'title')) + '</td><td>' + st.total + '</td>' +
         '<td class="ps-c">' + st.compliant + '</td><td class="ps-nc">' + st.noncompliant + '</td><td>' + st.na + '</td>' +
         '<td>' + st.unchecked + '</td><td>' + st.pct + '%</td></tr>';
     });
@@ -524,7 +640,7 @@
     return '<div class="readonly-banner' + (state.readonlyMode ? ' visible' : '') + '" id="readonly-banner">' +
         '<span>' + t('readonlyMode') + '</span><button id="btn-exit-readonly">' + t('exitReadonly') + '</button></div>' +
       '<div class="print-header"><h1>' + t('printTitle') + '</h1>' +
-        '<div class="print-checklist-name">' + nl2br(ACTIVE.title) + '</div>' +
+        '<div class="print-checklist-name">' + nl2br(L(ACTIVE, 'title')) + '</div>' +
         '<div class="print-info">' + buildPrintFormHtml() + '</div></div>' +
       '<div class="print-summary"><h3>' + t('printSummary') + '</h3>' +
         '<p class="print-summary-line">' + t('totalItems') + ': ' + o.total + ' | ' + t('compliant') + ': ' + o.compliant +
@@ -558,7 +674,7 @@
   function render() {
     document.getElementById('app').innerHTML = buildHeaderHtml() + legendHtml() + buildElevatorInfoHtml() +
       buildPrintAndBannerHtml() + buildMainContentHtml();
-    document.title = CFG.liftName + ' — ' + ACTIVE.name;
+    document.title = liftName() + ' — ' + L(ACTIVE, 'name');
     updateStickyTop();
     observeHeader();
     var modalsEl = document.getElementById('modals');
@@ -621,6 +737,22 @@
 
     app.addEventListener('click', function (e) {
       var target = e.target;
+
+      var langBtn = target.closest('[data-lang]');
+      if (langBtn) {
+        var lg = langBtn.getAttribute('data-lang') === 'ru' ? 'ru' : 'uz';
+        if (lg !== state.lang) {
+          state.lang = lg;
+          applyLang();
+          saveState();
+          var y = window.scrollY;
+          render();
+          renderModals();
+          refreshUiPanel();
+          window.scrollTo(0, y);
+        }
+        return;
+      }
 
       var clBtn = target.closest('[data-checklist]');
       if (clBtn) {
@@ -826,7 +958,7 @@
   function defaultName() {
     var info = state.elevatorInfo;
     var date = info.inspectionDate || new Date().toISOString().split('T')[0];
-    return [ACTIVE.name, info.address, info.serialNumber || info.regNumber, date].filter(Boolean).join(' - ');
+    return [L(ACTIVE, 'name'), info.address, info.serialNumber || info.regNumber, date].filter(Boolean).join(' - ');
   }
   function openSaveModal() {
     document.getElementById('save-modal').classList.add('active');
@@ -895,7 +1027,7 @@
       var st = getStats(itemsOf(cl), entry.itemStatuses || {});
       html += '<div class="history-item"><div class="history-info">' +
         '<h3>' + escapeHtml(entry.name || '') + '</h3>' +
-        '<p><span class="hist-dept">' + escapeHtml(cl.name) + '</span> ' + (entry.date || '') + ' | ' +
+        '<p><span class="hist-dept">' + escapeHtml(L(cl, 'name')) + '</span> ' + (entry.date || '') + ' | ' +
           st.compliant + ' ' + t('compliantShort') + ', ' + st.noncompliant + ' ' + t('noncompliantShort') + ', ' + st.na + ' ' + t('naShort') +
           ' | ' + st.done + '/' + st.total + '</p>' +
         '</div><div class="history-actions">' +
@@ -923,7 +1055,10 @@
 
   // ===================== UI SIZE / TABLET CONTROLS =====================
   var uiPrefs = { scale: 1, stickyHeader: true };
-  var UI_TXT = { title: 'Интерфейс ўлчами', reset: 'Қайта', pinOff: 'Сарлавҳа маҳкамланмаган', pinOn: 'Сарлавҳа маҳкамланган' };
+  var UI_TXTS = {
+    uz: { title: 'Интерфейс ўлчами', reset: 'Қайта', pinOff: 'Сарлавҳа маҳкамланмаган', pinOn: 'Сарлавҳа маҳкамланган' },
+    ru: { title: 'Размер интерфейса', reset: 'Сброс', pinOff: 'Шапка не закреплена', pinOn: 'Шапка закреплена' }
+  };
   function loadUiPrefs() {
     try {
       var p = JSON.parse(localStorage.getItem(UI_KEY));
@@ -952,6 +1087,7 @@
     saveUiPrefs(); applyUiPrefs(); setTimeout(updateStickyTop, 50); refreshUiPanel();
   }
   function refreshUiPanel() {
+    var UI_TXT = UI_TXTS[state.lang] || UI_TXTS.uz;
     var p = document.getElementById('ui-panel');
     if (!p) return;
     p.querySelector('.ui-title-text').textContent = UI_TXT.title;
@@ -990,6 +1126,7 @@
       requestAnimationFrame(function () {
         ticking = false;
         var y = window.scrollY, dy = y - lastY;
+        if (y < 60) { lockUntil = 0; apply(false); lastY = y; return; }
         if (Date.now() < lockUntil) { lastY = y; return; }
         var ae = document.activeElement;
         if (ae && ae.id === 'search-input') { lastY = y; return; }
@@ -1044,6 +1181,9 @@
   // ===================== INIT =====================
   function init() {
     loadState();
+    if (state.lang !== 'ru') state.lang = 'uz';
+    if (/[?&#]lang=ru/.test(location.search + location.hash)) state.lang = 'ru';
+    applyLang();
     // Allow deep links: ?cl=davriy-electr or #davriy-electr
     var m = (location.search + location.hash).match(/(dastlabki|davriy)-[a-z]+/);
     if (m && findChecklist(m[0])) state.activeChecklist = m[0];

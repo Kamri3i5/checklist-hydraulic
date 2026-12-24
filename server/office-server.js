@@ -25,6 +25,10 @@ const KEY = String(cfg.key || '');
 const INBOX = path.resolve(__dirname, cfg.inboxDir || 'inbox');
 const AUTO_PRINT = cfg.autoPrint !== false;
 const PRINTER = String(cfg.printer || '');           // empty = default printer
+// Where a copy goes when the printer is a "save as file" printer (Microsoft Print to PDF and the like):
+// the PDF is saved there under a readable name, with no Windows dialog.
+const PRINTED_DIR = path.resolve(__dirname, cfg.printedDir || 'printed');
+const VIRTUAL_PRINTER = /print to pdf|pdf|xps|onenote|fax/i;
 // Sites allowed to send from the browser. The GitHub Pages site is always allowed, whatever config.json says.
 const ORIGINS = ['https://kamri3i5.github.io'].concat(Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : cfg.allowedOrigins ? [cfg.allowedOrigins] : [])
   .map(o => String(o).trim().replace(/\/+$/, '').toLowerCase()).filter((o, i, a) => o && a.indexOf(o) === i);
@@ -173,18 +177,69 @@ function printCommand(file) {
   }
   return ['lp', (PRINTER ? ['-d', PRINTER] : []).concat([file])];
 }
+// Name of the printer that will be used: config.json "printer", or the Windows default printer.
+let defaultPrinterCache = { at: 0, name: '' };
+function targetPrinter() {
+  if (PRINTER) return Promise.resolve(PRINTER);
+  if (process.platform !== 'win32') return Promise.resolve('');
+  if (Date.now() - defaultPrinterCache.at < 60000) return Promise.resolve(defaultPrinterCache.name);
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoProfile', '-Command', "(Get-CimInstance Win32_Printer -Filter 'Default=TRUE').Name"],
+      { timeout: 15000, windowsHide: true }, (err, out) => {
+        const name = err ? '' : String(out || '').trim();
+        defaultPrinterCache = { at: Date.now(), name: name };
+        resolve(name);
+      });
+  });
+}
+// Readable file name for a saved copy: "Inspector - address - lift - date.pdf"
+function niceName(name) {
+  const r = recordOf(name);
+  const parts = [r.inspector, r.address, r.liftId || r.serial, r.date || (r.receivedAt || '').slice(0, 10)].map(cleanName).filter(Boolean);
+  return (parts.join(' - ') || r.title || name.replace(/\.pdf$/i, '')).slice(0, 150) + '.pdf';
+}
+function saveCopy(name) {
+  fs.mkdirSync(PRINTED_DIR, { recursive: true });
+  let out = niceName(name);
+  for (let i = 2; fs.existsSync(path.join(PRINTED_DIR, out)); i++) out = out.replace(/( \(\d+\))?\.pdf$/i, ' (' + i + ').pdf');
+  fs.copyFileSync(path.join(INBOX, name), path.join(PRINTED_DIR, out));
+  return out;
+}
+// Short, plain message for the inbox card; the full error stays in server.log.
+function friendlyPrintError(err) {
+  const m = String(err && err.message || err);
+  if (err && (err.killed || /timed? ?out|ETIMEDOUT/i.test(m))) return 'Принтер не ответил вовремя. Проверьте, что он включён и выбран по умолчанию.';
+  if (/ENOENT/.test(m)) return 'Не найдена программа для печати (SumatraPDF или lp).';
+  return 'Не получилось напечатать. Проверьте, что принтер включён и выбран по умолчанию.';
+}
 let printChain = Promise.resolve();
 function printPdf(name) {
-  printChain = printChain.then(() => new Promise(resolve => {
-    const file = path.join(INBOX, name), cmd = printCommand(file), meta = readMeta(name);
-    if (!cmd) {
-      meta.printError = 'Не найден SumatraPDF — печать не выполнена'; writeMeta(name, meta);
-      log('НЕ НАПЕЧАТАНО (нет SumatraPDF):', name); return resolve();
+  printChain = printChain.then(() => targetPrinter()).then(printer => new Promise(resolve => {
+    const file = path.join(INBOX, name), meta = readMeta(name);
+    function done(ok, extra) {
+      if (ok) { meta.printedAt = new Date().toISOString(); meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; }
+      Object.assign(meta, extra || {}); writeMeta(name, meta); resolve();
     }
-    execFile(cmd[0], cmd[1], { timeout: 120000, windowsHide: true }, err => {
-      if (err) { meta.printError = String(err.message).slice(0, 300); log('Ошибка печати:', name, err.message); }
-      else { meta.printedAt = new Date().toISOString(); meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; log('Напечатано:', name); }
-      writeMeta(name, meta); resolve();
+    // "Save as file" printer: no dialog, the PDF is saved straight into the printed folder.
+    if (printer && VIRTUAL_PRINTER.test(printer)) {
+      try {
+        const out = saveCopy(name);
+        log('Сохранено в папку (принтер «' + printer + '»):', path.join(PRINTED_DIR, out));
+        return done(true, { savedAs: out, printer: printer });
+      } catch (e) {
+        log('Ошибка сохранения копии:', name, e.message);
+        return done(false, { printError: 'Не получилось сохранить копию в папку ' + PRINTED_DIR });
+      }
+    }
+    const cmd = printCommand(file);
+    if (!cmd) {
+      log('НЕ НАПЕЧАТАНО (нет SumatraPDF):', name);
+      return done(false, { printError: 'Не найден SumatraPDF. Установите его или запустите SETUP.bat ещё раз.' });
+    }
+    execFile(cmd[0], cmd[1], { timeout: 90000, windowsHide: true }, err => {
+      if (err) { log('Ошибка печати:', name, err.message); return done(false, { printError: friendlyPrintError(err) }); }
+      log('Напечатано' + (printer ? ' на «' + printer + '»' : '') + ':', name);
+      done(true, { printer: printer || '', savedAs: undefined });
     });
   }));
   return printChain;
@@ -218,7 +273,7 @@ function recordOf(name) {
     date: info.date || '', total: info.total || (nums.length >= 5 ? +nums[4] : 0), compliant: info.compliant || (nums[0] ? +nums[0] : 0),
     noncompliant: m.info ? info.noncompliant : (nums[1] ? +nums[1] : 0), unchecked: m.info ? info.unchecked : null,
     title: m.title || name, printedAt: m.printedAt || '', printError: m.printError || '', printCount: m.printCount || (m.printedAt ? 1 : 0),
-    sends: m.sends || 1, entryId: info.entryId || ''
+    sends: m.sends || 1, entryId: info.entryId || '', savedAs: m.savedAs || '', printer: m.printer || ''
   };
 }
 // Same act sent twice (re-send from history, lost answer, older copies): shown once, newest file wins.
@@ -315,8 +370,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/list') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify({ ok: true, now: new Date().toISOString(), autoPrint: AUTO_PRINT, printer: PRINTER || '',
+      const printer = await targetPrinter();
+      return res.end(JSON.stringify({ ok: true, now: new Date().toISOString(), autoPrint: AUTO_PRINT, printer: printer || '',
+        toFolder: !!(printer && VIRTUAL_PRINTER.test(printer)), printedDir: PRINTED_DIR,
         apps: Object.keys(APPS), records: listRecords().slice(0, 1000) }));
+    }
+    if (req.method === 'GET' && p.indexOf('/printed/') === 0) {
+      const name = p.slice(9);
+      let ok = false; try { ok = /^[^\\/]+\.pdf$/i.test(name) && fs.readdirSync(PRINTED_DIR).indexOf(name) !== -1; } catch (e) { /* */ }
+      if (!ok) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename*=UTF-8\'\'' + encodeURIComponent(name) });
+      return fs.createReadStream(path.join(PRINTED_DIR, name)).on('error', () => res.destroy()).pipe(res);
     }
     if (req.method === 'POST' && p.indexOf('/api/print/') === 0) {
       const name = p.slice(11);

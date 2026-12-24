@@ -46,7 +46,9 @@
   .badge.part { background: var(--amber-soft); color: var(--amber); }
   .pr { text-align: right; min-width: 150px; }
   .pr .done { color: var(--green); font-weight: 600; font-size: 13px; margin-bottom: 6px; }
-  .pr .err { color: var(--red); font-size: 12px; margin-bottom: 6px; max-width: 200px; margin-left: auto; }
+  .pr .err { color: var(--red); font-size: 12px; margin-bottom: 6px; max-width: 220px; margin-left: auto; }
+  .pr .saved { margin: -2px 0 6px; max-width: 240px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pr .saved a { margin-left: 0; }
   .empty { text-align: center; color: var(--muted); padding: 50px 0; }
   .insp { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
   .icard { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; cursor: pointer; }
@@ -143,8 +145,9 @@
     var meta = [APP[r.app] || '', TYPE[r.type] || r.typeName || '', fmtTime(r.receivedAt)].filter(Boolean).join(' · ');
     if (r.sends > 1) meta += ' · отправлен ' + r.sends + ' раза';
     var pr;
-    if (r.printedAt) pr = '<div class="done">✓ Напечатано' + (r.printCount > 1 ? ' (' + r.printCount + ')' : '') + '</div><button class="btn small" data-print="' + esc(r.id) + '">Печатать ещё раз</button>';
-    else pr = (r.printError ? '<div class="err">' + esc(r.printError) + '</div>' : '') + '<button class="btn small primary" data-print="' + esc(r.id) + '">Печать</button>';
+    if (r.printedAt && r.savedAs) pr = '<div class="done">✓ Сохранено в папку</div><div class="meta saved"><a href="/printed/' + encodeURIComponent(r.savedAs) + '" target="_blank">' + esc(r.savedAs) + '</a></div><button class="btn small" data-print="' + esc(r.id) + '">' + (data.toFolder ? 'Сохранить ещё раз' : 'Печатать') + '</button>';
+    else if (r.printedAt) pr = '<div class="done">✓ Напечатано' + (r.printCount > 1 ? ' (' + r.printCount + ')' : '') + '</div><button class="btn small" data-print="' + esc(r.id) + '">Печатать ещё раз</button>';
+    else pr = (r.printError ? '<div class="err">' + esc(r.printError) + '</div>' : '') + '<button class="btn small primary" data-print="' + esc(r.id) + '">' + (data.toFolder ? 'Сохранить PDF' : 'Печать') + '</button>';
     return '<div class="card' + (r.printedAt ? '' : ' new') + '">' +
       '<div class="ava" style="background:' + color(who) + '">' + esc(initials(who)) + '</div>' +
       '<div><div class="who">' + esc(who) + '</div><div class="lift">' + esc(lift) + '</div>' +
@@ -180,7 +183,9 @@
     renderStats();
     $('tab-btn').textContent = tab === 'insp' ? '← Входящие' : 'Инспекторы';
     $('title').firstChild.nodeValue = tab === 'insp' ? 'Инспекторы' : 'Входящие чек-листы';
-    $('subtitle').textContent = (data.autoPrint ? 'Автопечать включена' : 'Автопечать выключена') + (data.printer ? ' · ' + data.printer : '');
+    $('subtitle').textContent = (data.toFolder ? 'Принтер «' + data.printer + '»: копии сохраняются в папку ' + data.printedDir
+      : (data.printer ? 'Принтер: ' + data.printer : 'Принтер по умолчанию')) + ' · ' + (data.autoPrint ? 'автопечать включена' : 'автопечать выключена');
+    $('print-new').textContent = data.toFolder ? 'Сохранить новые' : 'Печатать новые';
     if (tab === 'insp') renderInspectors(); else renderInbox();
     $('foot').textContent = 'Обновлено ' + new Date().toLocaleTimeString('ru-RU') + ' · обновляется само';
   }
@@ -193,7 +198,7 @@
     if (b) {
       b.disabled = true; b.textContent = 'Печатаю…';
       fetch('/api/print/' + encodeURIComponent(b.getAttribute('data-print')), { method: 'POST' }).then(function (r) { return r.json(); })
-        .then(function (j) { toast(j.ok ? 'Отправлено на принтер' : 'Ошибка печати: ' + (j.error || '')); load(); })
+        .then(function (j) { toast(j.ok ? (data.toFolder ? 'Сохранено в папку' : 'Отправлено на принтер') : (j.error || 'Не получилось напечатать')); load(); })
         .catch(function () { toast('Нет связи с сервером'); load(); });
       return;
     }
@@ -204,7 +209,7 @@
   $('print-new').addEventListener('click', function () {
     var b = this; b.disabled = true;
     fetch('/api/print-new', { method: 'POST' }).then(function (r) { return r.json(); })
-      .then(function (j) { toast(j.count ? 'На печать: ' + j.count : 'Новых нет, всё уже напечатано'); })
+      .then(function (j) { toast(j.count ? (data.toFolder ? 'Сохранено: ' : 'На печать: ') + j.count : 'Новых нет, всё уже готово'); })
       .catch(function () { toast('Нет связи с сервером'); }).then(function () { b.disabled = false; load(); });
   });
   ['q', 'f-app', 'f-type', 'f-period'].forEach(function (id) { $(id).addEventListener('input', render); });

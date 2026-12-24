@@ -4,7 +4,7 @@
 #   1. installs Node.js, SumatraPDF and Tailscale with winget if they are missing (Windows will ask to allow each);
 #   2. puts the server in C:\checklist-server (or uses the folder this script is in) and downloads the tablet apps;
 #   3. creates config.json with a password (asks you) and whether to print automatically;
-#   4. turns on autostart and starts the server;
+#   4. turns on autostart (no admin rights needed) and starts the server;
 #   5. signs in to Tailscale (browser opens, you sign in) and opens the server to the internet with Funnel;
 #   6. prints the addresses to open on the iPad.
 param([string]$Branch = "send-to-office", [string]$Target = "C:\checklist-server")
@@ -72,7 +72,9 @@ else {
 # ---------- 4. autostart + start ----------
 Step "4/6 Автозапуск и запуск сервера"
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like "*office-server.js*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-schtasks /create /f /tn "ChecklistOfficeServer" /sc onlogon /rl limited /tr "wscript.exe `"$dir\start-hidden.vbs`"" | Out-Null
+# Autostart without admin rights: the per-user "Run" key starts the server at every sign-in to Windows.
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "ChecklistOfficeServer" -Value "wscript.exe `"$dir\start-hidden.vbs`""
+Write-Host "   автозапуск включён (при входе в Windows)"
 Start-Process wscript.exe -ArgumentList "`"$dir\start-hidden.vbs`""
 Start-Sleep -Seconds 3
 try { $r = Invoke-WebRequest "http://localhost:8787/electric/" -UseBasicParsing -TimeoutSec 5; Write-Host "   сервер работает: http://localhost:8787" -ForegroundColor Green }

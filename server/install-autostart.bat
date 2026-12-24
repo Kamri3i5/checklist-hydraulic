@@ -1,9 +1,8 @@
 @echo off
 chcp 65001 >nul
-rem Runs the checklist server automatically every time you sign in to Windows (hidden, no window).
-rem It runs under your user so it prints to YOUR default printer.
+rem Starts the checklist server automatically at every sign-in to Windows (hidden). No admin rights needed.
 set "DIR=%~dp0"
-schtasks /create /f /tn "ChecklistOfficeServer" /sc onlogon /rl limited /tr "wscript.exe \"%DIR%start-hidden.vbs\""
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ChecklistOfficeServer /t REG_SZ /d "wscript.exe \"%DIR%start-hidden.vbs\"" /f
 if errorlevel 1 (echo Не получилось. & pause & exit /b 1)
 echo Готово: сервер будет запускаться при входе в Windows.
 echo Запускаю сейчас...

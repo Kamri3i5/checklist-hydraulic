@@ -2,6 +2,7 @@
 # Run: right click -> "Run with PowerShell", or:  powershell -ExecutionPolicy Bypass -File update-apps.ps1 [-Branch main]
 param([string]$Branch = "send-to-office")
 $ErrorActionPreference = "Stop"
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $apps = @{ "electric" = "checklist-electric"; "hydraulic" = "checklist-hydraulic" }

@@ -1,0 +1,9 @@
+{
+  "port": 8787,
+  "key": "ПРИДУМАЙТЕ-ДЛИННЫЙ-ПАРОЛЬ",
+  "inboxDir": "inbox",
+  "autoPrint": true,
+  "printer": "",
+  "sumatraPath": "",
+  "allowedOrigins": ["https://kamri3i5.github.io"]
+}

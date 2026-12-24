@@ -1,5 +1,5 @@
-const CACHE = "checklist-v2-4";
-const FILES = ["./", "./index.html", "./app.js", "./data.js", "./style.css", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE = "checklist-v2-5";
+const FILES = ["./", "./index.html", "./app.js", "./data.js", "./style.css", "./manifest.json", "./icon-192.png", "./icon-512.png", "./config.js", "./vendor/pdfmake.min.js", "./vendor/vfs_fonts.js"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });

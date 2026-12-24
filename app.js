@@ -1,4 +1,4 @@
-// Elevator inspection checklist — application logic (pure JS, no dependencies).
+// Elevator inspection checklist — application logic (pure JS; pdfmake from vendor/ is loaded only to build the PDF act).
 // Data comes from data.js: APP_CONFIG + CHECKLISTS (two departments: dastlabki / davriy).
 
 (function () {
@@ -69,7 +69,34 @@
     sevBlueFull: 'Кўк — енгил нуқсон (ВМҚ №431, 83-банд: кўк ёрлиқ «қисман носоз»)',
     sevYellowFull: 'Сариқ — нуқсон (ВМҚ №431, 78-банд: сариқ ёрлиқ «носоз», 30 кун ичида бартараф этилади)',
     sevRedFull: 'Қизил — хавфли нуқсон (ВМҚ №431, 75-банд: қизил ёрлиқ «хавфли», фойдаланиш тақиқланади)',
-    sevNone: 'Рангсиз — банд FR.004 да йўқ'
+    sevNone: 'Рангсиз — банд FR.004 да йўқ',
+    sendTitle: 'Офисга юбориш',
+    sendToOffice: 'Офисга юбориш',
+    share: 'Улашиш / PDF',
+    close: 'Ёпиш',
+    pdfPreparing: 'PDF тайёрланмоқда...',
+    pdfReady: 'PDF тайёр',
+    pdfError: 'PDF яратиб бўлмади',
+    sending: 'Офисга юборилмоқда...',
+    sentOk: 'Офисга юборилди',
+    queued: 'Интернет йўқ — алоқа пайдо бўлиши билан ўзи юборилади',
+    sendFailed: 'Юбориб бўлмади, кейинроқ яна уриниб кўрилади',
+    sentMark: 'юборилган',
+    outbox: 'Юборилмаганлар',
+    shareHint: 'Telegram, почта, AirDrop ёки AirPrint (принтер) орқали юбориш.',
+    noSendCfg: 'Офис сервери манзили киритилмаган (⚙ Сервер).',
+    needSetup: 'Офис сервери пароли керак — ⚙ Сервер. PDF навбатда, пароль киритилгач юборилади.',
+    serverSetup: 'Офис сервери',
+    serverAddress: 'Сервер манзили',
+    serverKey: 'Пароль',
+    saveCheck: 'Сақлаш ва текшириш',
+    checking: 'Текширилмоқда...',
+    connOk: 'Сервер билан алоқа бор',
+    wrongKey: 'Пароль нотўғри',
+    connFail: 'Серверга уланиб бўлмади (компьютер ўчиқми ёки интернет йўқми?)',
+    badAddress: 'Манзил https:// билан бошланиши керак',
+    createdAt: 'Яратилди',
+    page: 'бет'
   };
   const TXT_RU = {
     appTitle: 'чек-лист',
@@ -135,7 +162,34 @@
     sevBlueFull: 'Синий — лёгкий дефект (ПКМ №431, п. 83: синяя бирка «частично неисправен»)',
     sevYellowFull: 'Жёлтый — дефект (ПКМ №431, п. 78: жёлтая бирка «неисправен», устранить в течение 30 дней)',
     sevRedFull: 'Красный — опасный дефект (ПКМ №431, п. 75: красная бирка «опасно», эксплуатация запрещена)',
-    sevNone: 'Без цвета — пункта нет в FR.004'
+    sevNone: 'Без цвета — пункта нет в FR.004',
+    sendTitle: 'Отправка в офис',
+    sendToOffice: 'Отправить в офис',
+    share: 'Поделиться / PDF',
+    close: 'Закрыть',
+    pdfPreparing: 'Готовлю PDF...',
+    pdfReady: 'PDF готов',
+    pdfError: 'Не удалось создать PDF',
+    sending: 'Отправляю в офис...',
+    sentOk: 'Отправлено в офис',
+    queued: 'Нет интернета — отправится сам, как только появится связь',
+    sendFailed: 'Не удалось отправить, попробую ещё раз позже',
+    sentMark: 'отправлено',
+    outbox: 'Не отправлено',
+    shareHint: 'Отправить через Telegram, почту, AirDrop или сразу на принтер (AirPrint).',
+    noSendCfg: 'Адрес офисного сервера не указан (⚙ Сервер).',
+    needSetup: 'Нужен пароль офисного сервера — ⚙ Сервер. PDF в очереди, уйдёт после ввода пароля.',
+    serverSetup: 'Офисный сервер',
+    serverAddress: 'Адрес сервера',
+    serverKey: 'Пароль',
+    saveCheck: 'Сохранить и проверить',
+    checking: 'Проверяю...',
+    connOk: 'Связь с сервером есть',
+    wrongKey: 'Неверный пароль',
+    connFail: 'Не удалось подключиться к серверу (компьютер выключен или нет интернета?)',
+    badAddress: 'Адрес должен начинаться с https://',
+    createdAt: 'Создано',
+    page: 'стр.'
   };
   function t(k) { var d = state.lang === 'ru' ? TXT_RU : TXT_UZ; return d[k] || TXT_UZ[k] || k; }
   // Localised field of a data object: Russian lives in obj.ru, Uzbek is the base.
@@ -335,6 +389,7 @@
           '<button id="btn-history">' + t('history') + '</button>' +
           '<button id="btn-new">' + t('newInspection') + '</button>' +
           '<button id="btn-print">' + t('print') + '</button>' +
+          '<button id="btn-outbox" class="btn-outbox" style="display:none"></button>' +
         '</div>' +
       '</div>' +
       buildDeptSwitchHtml() +
@@ -672,7 +727,20 @@
         '<div class="modal-body"><div class="field-group"><label>' + t('inspectionName') + '</label>' +
         '<input type="text" id="save-name-input" placeholder="' + t('enterName') + '"></div></div>' +
         '<div class="modal-footer"><button data-close-modal="save-modal">' + t('cancel') + '</button>' +
-        '<button id="save-confirm-btn" class="btn-primary">' + t('ok') + '</button></div></div></div>';
+        '<button id="save-confirm-btn" class="btn-primary">' + t('ok') + '</button></div></div></div>' +
+      '<div class="modal-overlay" id="send-modal"><div class="modal" style="max-width:480px">' +
+        '<div class="modal-header"><h2>' + t('sendTitle') + '</h2><button class="modal-close" data-close-modal="send-modal">&#10005;</button></div>' +
+        '<div class="modal-body"><div class="send-entry" id="send-entry-name"></div>' +
+        '<div class="send-status" id="send-status"></div><div class="send-hint" id="send-hint"></div>' +
+        '<button type="button" class="send-setup-toggle" id="send-setup-toggle">&#9881; ' + t('serverSetup') + '</button>' +
+        '<div class="send-setup" id="send-setup">' +
+          '<label>' + t('serverAddress') + '<input type="url" id="send-ep-input" placeholder="https://office-pc.xxxx.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
+          '<label>' + t('serverKey') + '<input type="password" id="send-key-input" autocomplete="off"></label>' +
+          '<button type="button" id="send-setup-save" class="btn-primary">' + t('saveCheck') + '</button>' +
+          '<div class="send-setup-result" id="send-setup-result"></div></div></div>' +
+        '<div class="modal-footer send-footer"><button data-close-modal="send-modal">' + t('close') + '</button>' +
+        '<button id="send-share-btn" disabled>' + t('share') + '</button>' +
+        '<button id="send-office-btn" class="btn-primary" disabled>' + t('sendToOffice') + '</button></div></div></div>';
   }
 
   // ===================== RENDER =====================
@@ -682,6 +750,7 @@
     document.title = liftName() + ' — ' + L(ACTIVE, 'name');
     updateStickyTop();
     observeHeader();
+    updateOutboxBadge();
     var modalsEl = document.getElementById('modals');
     if (!modalsEl.querySelector('.modal-overlay.active')) renderModals();
   }
@@ -879,6 +948,7 @@
         return;
       }
 
+      if (target.closest('#btn-outbox')) { flushOutbox(); showToast(t('sending')); return; }
       if (target.closest('#btn-print')) { render(); printing = true; window.print(); printing = false; return; }
       if (target.closest('#btn-save')) { openSaveModal(); return; }
       if (target.closest('#btn-history')) { renderHistoryList(); document.getElementById('history-modal').classList.add('active'); return; }
@@ -912,6 +982,17 @@
         saveCurrentToHistory(name);
         document.getElementById('save-modal').classList.remove('active');
         showToast(t('saved'));
+        openSendModal(getHistory()[0], true);
+        return;
+      }
+      if (target.closest('#send-office-btn')) { sendFromModal(sendCtx); return; }
+      if (target.closest('#send-setup-toggle')) { toggleSendSetup(); return; }
+      if (target.closest('#send-setup-save')) { checkSendSetup(); return; }
+      if (target.closest('#send-share-btn')) { shareFromModal(sendCtx); return; }
+      var sendBtn = target.closest('[data-send-history]');
+      if (sendBtn) {
+        var se = getHistory()[parseInt(sendBtn.getAttribute('data-send-history'), 10)];
+        if (se) { document.getElementById('history-modal').classList.remove('active'); openSendModal(se, false); }
         return;
       }
       var loadBtn = target.closest('[data-load-history]');
@@ -978,6 +1059,7 @@
     function pick(obj) { var o = {}; Object.keys(obj).forEach(function (k) { if (keys[k] && obj[k]) o[k] = obj[k]; }); return o; }
     var history = getHistory();
     history.unshift({
+      id: Date.now(),
       name: name,
       checklist: state.activeChecklist,
       date: new Date().toISOString().split('T')[0],
@@ -1034,9 +1116,10 @@
         '<h3>' + escapeHtml(entry.name || '') + '</h3>' +
         '<p><span class="hist-dept">' + escapeHtml(L(cl, 'name')) + '</span> ' + (entry.date || '') + ' | ' +
           st.compliant + ' ' + t('compliantShort') + ', ' + st.noncompliant + ' ' + t('noncompliantShort') + ', ' + st.na + ' ' + t('naShort') +
-          ' | ' + st.done + '/' + st.total + '</p>' +
+          ' | ' + st.done + '/' + st.total + (entry.sentAt ? ' | <span class="hist-sent">&#10003; ' + t('sentMark') + '</span>' : '') + '</p>' +
         '</div><div class="history-actions">' +
         '<button class="btn-load" data-load-history="' + idx + '">' + t('load') + '</button>' +
+        '<button class="btn-send" data-send-history="' + idx + '">PDF</button>' +
         '<button class="btn-delete" data-delete-history="' + idx + '">' + t('delete') + '</button>' +
         '</div></div>';
     });
@@ -1056,6 +1139,398 @@
     state.scrollPosition = 0;
     setActiveChecklist(state.activeChecklist);
     saveState();
+  }
+
+  // ===================== PDF ACT + SEND TO OFFICE =====================
+  // The act is built as a real PDF (pdfmake, loaded on first use from vendor/, cached for offline).
+  // The office server (server/office-server.js on the office PC) receives every saved inspection right after
+  // saving: POST <server>/upload, header X-Office-Key, multipart file/filename/caption/app/uid.
+  // Without internet the PDF waits in an IndexedDB outbox and goes out by itself when the connection is back.
+  // Server address: config.js (SEND_CONFIG.endpoint) or entered on the tablet; the password is entered on the
+  // tablet only and kept in its localStorage (never in the repo). The share sheet stays as a manual fallback.
+  var SEND_DEFAULTS = (typeof SEND_CONFIG !== 'undefined' && SEND_CONFIG) || {};
+  var SEND_KEY = CFG.storagePrefix + '_send';
+  function sendSettings() {
+    var o = {}; try { o = JSON.parse(localStorage.getItem(SEND_KEY)) || {}; } catch (e) { /* */ }
+    return { endpoint: String(o.endpoint || SEND_DEFAULTS.endpoint || '').trim().replace(/\/+$/, ''), key: String(o.key || '') };
+  }
+  function saveSendSettings(endpoint, key) {
+    try { localStorage.setItem(SEND_KEY, JSON.stringify({ endpoint: String(endpoint || '').trim().replace(/\/+$/, ''), key: String(key || '') })); } catch (e) { /* */ }
+  }
+  function validEndpoint(u) { return /^(https:\/\/[^\s\/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/[^\s]*)?$/.test(u); }
+  function sendEnabled() { return validEndpoint(sendSettings().endpoint); }
+  function sendReady() { var c = sendSettings(); return validEndpoint(c.endpoint) && !!c.key; }
+  function newUid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+
+  var pdfLibPromise = null;
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = src; s.onload = res; s.onerror = function () { s.remove(); rej(new Error('load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function loadPdfLib() {
+    if (window.pdfMake && window.pdfMake.vfs && window.pdfMake.vfs['Roboto-Regular.ttf']) return Promise.resolve(window.pdfMake);
+    if (!pdfLibPromise) {
+      pdfLibPromise = loadScript('vendor/pdfmake.min.js')
+        .then(function () { return loadScript('vendor/vfs_fonts.js'); })
+        .then(function () { return window.pdfMake; })
+        .catch(function (e) { pdfLibPromise = null; throw e; });
+    }
+    return pdfLibPromise;
+  }
+
+  // Roboto has no arrows / ballot boxes; keep the text printable.
+  function pdfText(v) { return String(v == null ? '' : v).replace(/→/g, '->').replace(/☐/g, '[ ]'); }
+  function fmtDate(v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); return m ? m[3] + '.' + m[2] + '.' + m[1] : v; }
+  function fmtStamp(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  var SEV_FILL = { blue: '#2f6fd6', yellow: '#f2c200', red: '#d62f2f' };
+
+  function entryInfoVal(info, f) {
+    var v = info[f.k]; v = v == null ? '' : String(v).trim();
+    if (f.type === 'choice' && state.lang === 'ru' && f.ru && f.ru.options) {
+      var i = f.options.indexOf(v); if (i >= 0 && f.ru.options[i]) v = f.ru.options[i];
+    }
+    return pdfText(fmtDate(v));
+  }
+
+  // entry: { name, checklist, elevatorInfo, itemStatuses, itemComments } — a history entry or a snapshot.
+  function buildActDoc(entry) {
+    var cl = findChecklist(entry.checklist) || CHECKLISTS[0];
+    var st = entry.itemStatuses || {}, cm = entry.itemComments || {}, info = entry.elevatorInfo || {};
+    var content = [];
+    content.push({ text: t('printTitle'), style: 'h1' });
+    content.push({ text: pdfText(L(cl, 'title')), style: 'clTitle' });
+
+    // Report form (same layout as the printed act)
+    var cols = INFO_GROUPS[0].fields.length, body = [], widths = [], i;
+    for (i = 0; i < cols; i++) widths.push('*');
+    function padRow(row) { while (row.length < cols) row.push({}); return row; }
+    INFO_GROUPS.forEach(function (g, gi) {
+      body.push(padRow([{ text: L(g, 'title'), colSpan: cols, style: 'grpTitle' }]));
+      if (gi === 0) {
+        body.push(g.fields.map(function (f) { return { text: L(f, 'label'), style: 'lab' }; }));
+        body.push(g.fields.map(function (f) { return { text: entryInfoVal(info, f) || ' ', style: 'val' }; }));
+      } else {
+        g.fields.forEach(function (f) {
+          body.push(padRow([{ text: L(f, 'label'), colSpan: 2, style: 'lab' }, {},
+            { text: entryInfoVal(info, f) || ' ', colSpan: cols - 2, style: 'val' }]));
+        });
+      }
+    });
+    content.push({ table: { widths: widths, body: body, dontBreakRows: true }, layout: thinLayout(), margin: [0, 0, 0, 10] });
+
+    // Summary
+    var o = getStats(itemsOf(cl), st);
+    content.push({ text: t('printSummary'), style: 'h2' });
+    content.push({ text: t('totalItems') + ': ' + o.total + '  |  ' + t('compliant') + ': ' + o.compliant + '  |  ' +
+      t('noncompliant') + ': ' + o.noncompliant + '  |  ' + t('na') + ': ' + o.na + '  |  ' + t('unchecked') + ': ' + o.unchecked +
+      '  |  ' + t('passRate') + ': ' + o.pct + '%', margin: [0, 0, 0, 6] });
+    var sBody = [[t('stage'), t('totalItems'), t('compliantShort'), t('noncompliantShort'), t('naShort'), t('uncheckedShort'), '%']
+      .map(function (h) { return { text: h, style: 'th' }; })];
+    cl.data.forEach(function (sec) {
+      var s = getStats(sectionItems(sec), st);
+      sBody.push([{ text: sec.num + '. ' + pdfText(L(sec, 'title')) }, { text: String(s.total), alignment: 'center' },
+        { text: String(s.compliant), alignment: 'center', color: '#15803d', bold: true },
+        { text: String(s.noncompliant), alignment: 'center', color: '#c81e1e', bold: true },
+        { text: String(s.na), alignment: 'center' }, { text: String(s.unchecked), alignment: 'center' },
+        { text: s.pct + '%', alignment: 'center' }]);
+    });
+    content.push({ table: { headerRows: 1, widths: ['*', 40, 34, 40, 38, 40, 30], body: sBody }, layout: thinLayout(), margin: [0, 0, 0, 10] });
+
+    // Non-compliant items with the inspector's notes
+    var fBody = [];
+    cl.data.forEach(function (sec) {
+      sec.subsections.forEach(function (ss) {
+        ss.items.forEach(function (it) {
+          if (st[it.key] !== 'noncompliant') return;
+          fBody.push([{ text: pdfText(it.num) }, { text: pdfText(it.band) },
+            SEV_FILL[it.color] ? { text: '', fillColor: SEV_FILL[it.color] } : { text: '' },
+            { stack: [{ text: pdfText(L(it, 'text')) },
+              { text: stageLabel(sec.num) + ' / ' + ss.num + '. ' + pdfText(L(ss, 'title')), style: 'sub' }] },
+            { text: pdfText(cm[it.key] || '') }]);
+        });
+      });
+    });
+    if (fBody.length) {
+      // The heading is the table's first header row, so it can never be left alone at the bottom of a page.
+      fBody.unshift(['№', t('band'), '', t('workList'), t('comment')].map(function (h) { return { text: h, style: 'th' }; }));
+      fBody.unshift([{ text: t('noncompliant') + ' (' + o.noncompliant + ')', style: 'h2', colSpan: 5, border: [false, false, false, true], margin: [-4, 0, 0, 0] }, {}, {}, {}, {}]);
+      content.push({ table: { headerRows: 2, keepWithHeaderRows: 1, widths: [34, 42, 8, '*', 140], body: fBody, dontBreakRows: true }, layout: thinLayout(), margin: [0, 0, 0, 10] });
+    }
+
+    content.push({ text: t('printSign'), margin: [0, 24, 0, 0], preserveLeadingSpaces: true });
+
+    var stamp = fmtStamp(new Date());
+    var footerName = pdfText(entry.name || '');
+    return {
+      pageSize: 'A4',
+      pageMargins: [28, 28, 28, 34],
+      info: { title: footerName || t('printTitle'), creator: liftName() + ' — ' + t('appTitle') },
+      defaultStyle: { font: 'Roboto', fontSize: 8.5, lineHeight: 1.15 },
+      styles: {
+        h1: { fontSize: 14, bold: true, alignment: 'center', margin: [0, 0, 0, 4] },
+        clTitle: { fontSize: 9.5, bold: true, alignment: 'center', margin: [0, 0, 0, 10] },
+        h2: { fontSize: 11, bold: true, margin: [0, 4, 0, 4] },
+        grpTitle: { bold: true, fillColor: '#e8e8e8', alignment: 'center' },
+        lab: { color: '#444', fontSize: 7.5 },
+        val: { bold: true },
+        th: { bold: true, fillColor: '#eeeeee', alignment: 'center', fontSize: 8 },
+        sub: { fontSize: 7, color: '#666', margin: [0, 2, 0, 0] }
+      },
+      content: content,
+      footer: function (page, pages) {
+        return { columns: [
+          { text: t('createdAt') + ': ' + stamp + (footerName ? '  ·  ' + footerName : ''), fontSize: 7, color: '#666' },
+          { text: t('page') + ' ' + page + ' / ' + pages, fontSize: 7, color: '#666', alignment: 'right', width: 60 }
+        ], margin: [28, 10, 28, 0] };
+      }
+    };
+  }
+  function thinLayout() {
+    return { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; },
+      hLineColor: function () { return '#555'; }, vLineColor: function () { return '#555'; },
+      paddingLeft: function () { return 4; }, paddingRight: function () { return 4; },
+      paddingTop: function () { return 2.5; }, paddingBottom: function () { return 2.5; } };
+  }
+  function makePdfBlob(entry) {
+    return loadPdfLib().then(function (pdfMake) {
+      return new Promise(function (res, rej) {
+        try { pdfMake.createPdf(buildActDoc(entry)).getBlob(function (b) { res(b); }); } catch (e) { rej(e); }
+      });
+    });
+  }
+  function pdfFileName(entry) {
+    var n = String(entry.name || defaultName()).replace(/[\\\/:*?"<>|\r\n]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 110);
+    return (n || 'checklist') + '.pdf';
+  }
+  function sendCaption(entry) {
+    var cl = findChecklist(entry.checklist) || CHECKLISTS[0], info = entry.elevatorInfo || {};
+    var s = getStats(itemsOf(cl), entry.itemStatuses || {});
+    var lines = [liftName() + ' — ' + L(cl, 'name')];
+    if (info.address) lines.push(info.address);
+    var ids = [info.liftId, info.serialNumber || info.regNumber].filter(Boolean).join(' / ');
+    if (ids) lines.push(ids);
+    if (info.inspectorName) lines.push(t('printSign').split(':')[0] + ': ' + info.inspectorName);
+    lines.push(fmtDate(info.inspectionDate || entry.date || ''));
+    lines.push(t('compliantShort') + ' ' + s.compliant + ' · ' + t('noncompliantShort') + ' ' + s.noncompliant + ' · ' + t('naShort') + ' ' + s.na + ' · ' + s.done + '/' + s.total);
+    return lines.filter(Boolean).join('\n').slice(0, 1000);
+  }
+
+  // ---------- Outbox (IndexedDB): jobs survive closing the app and no internet ----------
+  var OUTBOX_DB = CFG.storagePrefix + '_outbox';
+  var outboxCount = 0, flushing = false, dbPromise = null;
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function (res, rej) {
+      if (!window.indexedDB) { rej(new Error('no idb')); return; }
+      var rq = indexedDB.open(OUTBOX_DB, 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('jobs', { keyPath: 'id', autoIncrement: true }); };
+      rq.onsuccess = function () { res(rq.result); };
+      rq.onerror = function () { rej(rq.error); };
+    }).catch(function (e) { dbPromise = null; throw e; });
+    return dbPromise;
+  }
+  function idb(mode, fn) {
+    return openDb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction('jobs', mode), store = tx.objectStore('jobs'), out;
+        var r = fn(store); if (r) r.onsuccess = function () { out = r.result; };
+        tx.oncomplete = function () { res(out); };
+        tx.onerror = tx.onabort = function () { rej(tx.error); };
+      });
+    });
+  }
+  function refreshOutboxCount() {
+    return idb('readonly', function (s) { return s.count(); }).then(function (n) { outboxCount = n || 0; updateOutboxBadge(); return outboxCount; })
+      .catch(function () { return outboxCount; });
+  }
+  function updateOutboxBadge() {
+    var b = document.getElementById('btn-outbox');
+    if (!b) return;
+    b.style.display = outboxCount > 0 ? '' : 'none';
+    b.textContent = '⏳ ' + t('outbox') + ': ' + outboxCount;
+  }
+  // Jobs keep the PDF as an ArrayBuffer: plain bytes survive IndexedDB everywhere (Blobs did not in older iOS).
+  function blobToBuffer(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer();
+    return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = function () { rej(fr.error); }; fr.readAsArrayBuffer(blob); });
+  }
+  function postJob(job) {
+    return Promise.resolve().then(function () { return postJobNow(job); });
+  }
+  function postJobNow(job) {
+    var c = sendSettings();
+    if (!validEndpoint(c.endpoint) || !c.key) { var ne = new Error('auth'); ne.auth = true; return Promise.reject(ne); }
+    var fd = new FormData();
+    fd.append('file', new Blob([job.data], { type: 'application/pdf' }), job.filename);
+    fd.append('filename', job.filename);
+    fd.append('caption', job.caption || '');
+    fd.append('app', CFG.kind || '');
+    fd.append('uid', job.uid || '');
+    return fetch(c.endpoint + '/upload', { method: 'POST', body: fd, headers: { 'X-Office-Key': c.key } }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.ok) { var e = new Error((j && j.error) || ('HTTP ' + r.status)); e.auth = r.status === 401; throw e; }
+        return j;
+      });
+    });
+  }
+  function markSent(entryId) {
+    if (!entryId) return;
+    var h = getHistory(), changed = false;
+    h.forEach(function (e) { if (e.id === entryId) { e.sentAt = new Date().toISOString(); changed = true; } });
+    if (changed) { setHistory(h); var hm = document.getElementById('history-modal'); if (hm && hm.classList.contains('active')) renderHistoryList(); }
+  }
+  // One job at a time per id, so a background retry never sends the same act twice.
+  var inFlight = {}, lastAuthError = false;
+  function sendJob(job) {
+    if (inFlight[job.id]) return inFlight[job.id];
+    var p = postJob(job).then(function () {
+      markSent(job.entryId);
+      return idb('readwrite', function (s) { return s.delete(job.id); }).then(function () { return true; });
+    }, function (err) {
+      lastAuthError = !!(err && err.auth);
+      job.tries = (job.tries || 0) + 1; job.lastError = String(err && err.message || err);
+      return idb('readwrite', function (s) { return s.put(job); }).then(function () { return false; }, function () { return false; });
+    });
+    inFlight[job.id] = p;
+    p.then(function () { delete inFlight[job.id]; refreshOutboxCount(); });
+    return p;
+  }
+  // Sends queued jobs oldest first. Stops at the first failure and tries again later.
+  function flushOutbox() {
+    if (flushing || !sendEnabled()) return Promise.resolve();
+    if (navigator.onLine === false) return refreshOutboxCount();
+    flushing = true;
+    return idb('readonly', function (s) { return s.getAll(); }).then(function (jobs) {
+      jobs = (jobs || []).filter(function (j) { return !inFlight[j.id]; });
+      var sent = 0;
+      function next(i) {
+        if (i >= jobs.length) return sent;
+        return sendJob(jobs[i]).then(function (ok) { if (!ok) return sent; sent++; return next(i + 1); });
+      }
+      return next(0);
+    }).then(function (sent) {
+      flushing = false;
+      if (sent) showToast(t('sentOk') + (sent > 1 ? ' (' + sent + ')' : ''));
+      return refreshOutboxCount();
+    }, function () { flushing = false; return refreshOutboxCount(); });
+  }
+  // Queue first (so nothing is lost if the app is closed), then try to send right away.
+  // Resolves to 'sent' | 'queued' | 'failed'.
+  function queueAndSend(entry, blob) {
+    return blobToBuffer(blob).then(function (data) { return queueAndSendData(entry, data); });
+  }
+  function queueAndSendData(entry, data) {
+    var job = { data: data, uid: newUid(), filename: pdfFileName(entry), caption: sendCaption(entry), entryId: entry.id || null, createdAt: new Date().toISOString(), tries: 0 };
+    return idb('readwrite', function (s) { return s.add(job); }).then(function (id) {
+      job.id = id;
+      refreshOutboxCount();
+      if (navigator.onLine === false) return 'queued';
+      return sendJob(job).then(function (ok) {
+        if (ok) flushOutbox();
+        return ok ? 'sent' : (lastAuthError ? 'auth' : navigator.onLine === false ? 'queued' : 'failed');
+      });
+    }, function () {
+      // No IndexedDB (e.g. private mode): send directly, without a queue.
+      return postJob(job).then(function () { markSent(job.entryId); return 'sent'; }, function (e) { return e && e.auth ? 'auth' : 'failed'; });
+    });
+  }
+  function setupOutbox() {
+    refreshOutboxCount().then(function () { flushOutbox(); });
+    window.addEventListener('online', function () { flushOutbox(); });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') flushOutbox(); });
+    setInterval(function () { if (outboxCount > 0) flushOutbox(); }, 60000);
+  }
+
+  // ---------- Send modal ----------
+  var sendCtx = null; // { entry, blob, file }
+  function setSendStatus(msg, kind) {
+    var el = document.getElementById('send-status');
+    if (el) { el.textContent = msg; el.className = 'send-status' + (kind ? ' ' + kind : ''); }
+  }
+  function setSendButtons(ready) {
+    var sh = document.getElementById('send-share-btn'); if (sh) sh.disabled = !ready;
+    var of = document.getElementById('send-office-btn'); if (of) { of.disabled = !ready; of.style.display = sendEnabled() ? '' : 'none'; }
+  }
+  // Office server settings inside the send modal: address + password, with a connection check.
+  function toggleSendSetup(open) {
+    var box = document.getElementById('send-setup'); if (!box) return;
+    if (open === undefined) open = !box.classList.contains('open');
+    box.classList.toggle('open', open);
+    if (open) { var c = sendSettings(); document.getElementById('send-ep-input').value = c.endpoint; document.getElementById('send-key-input').value = c.key; }
+  }
+  function checkSendSetup() {
+    var ep = document.getElementById('send-ep-input').value.trim().replace(/\/+$/, '');
+    var key = document.getElementById('send-key-input').value;
+    var out = document.getElementById('send-setup-result');
+    if (!validEndpoint(ep)) { out.textContent = t('badAddress'); out.className = 'send-setup-result err'; return; }
+    saveSendSettings(ep, key);
+    setSendButtons(!!(sendCtx && sendCtx.blob));
+    out.textContent = t('checking'); out.className = 'send-setup-result';
+    fetch(ep + '/ping', { headers: { 'X-Office-Key': key } }).then(function (r) {
+      if (r.ok) { out.textContent = '✓ ' + t('connOk'); out.className = 'send-setup-result ok'; flushOutbox(); }
+      else if (r.status === 401) { out.textContent = t('wrongKey'); out.className = 'send-setup-result err'; }
+      else { out.textContent = t('connFail') + ' (HTTP ' + r.status + ')'; out.className = 'send-setup-result err'; }
+    }, function () { out.textContent = t('connFail'); out.className = 'send-setup-result err'; });
+  }
+  // auto=true: right after saving — send to the office without another tap.
+  function openSendModal(entry, auto) {
+    var my = sendCtx = { entry: entry, blob: null, file: null };
+    document.getElementById('send-modal').classList.add('active');
+    document.getElementById('send-entry-name').textContent = entry.name || '';
+    document.getElementById('send-hint').textContent = sendEnabled() ? t('shareHint') : t('noSendCfg') + ' ' + t('shareHint');
+    setSendButtons(false);
+    toggleSendSetup(!sendReady());
+    setSendStatus(t('pdfPreparing'));
+    makePdfBlob(entry).then(function (blob) {
+      if (sendCtx !== my) return;
+      my.blob = blob;
+      try { my.file = new File([blob], pdfFileName(entry), { type: 'application/pdf' }); } catch (e) { my.file = null; }
+      setSendButtons(true);
+      if (auto && sendEnabled()) return sendFromModal(my);
+      setSendStatus(t('pdfReady'), 'ok');
+    }).catch(function () { if (sendCtx === my) setSendStatus(t('pdfError'), 'err'); });
+  }
+  function sendFromModal(ctx) {
+    if (!ctx || !ctx.blob) return;
+    var of = document.getElementById('send-office-btn'); if (of) of.disabled = true;
+    setSendStatus(t('sending'));
+    return queueAndSend(ctx.entry, ctx.blob).then(function (res) {
+      if (of) of.disabled = false;
+      if (sendCtx !== ctx) { showToast(res === 'sent' ? t('sentOk') : res === 'auth' ? t('needSetup') : t('queued')); return; }
+      if (res === 'sent') setSendStatus('✓ ' + t('sentOk'), 'ok');
+      else if (res === 'queued') setSendStatus(t('queued'), 'warn');
+      else if (res === 'auth') { setSendStatus(t('needSetup'), 'warn'); toggleSendSetup(true); }
+      else setSendStatus(t('sendFailed'), 'warn');
+    });
+  }
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  // Share sheet (Telegram / mail / AirDrop / Print) — must run straight from the tap, so the file is made beforehand.
+  function shareFromModal(ctx) {
+    if (!ctx || !ctx.blob) return;
+    var name = pdfFileName(ctx.entry);
+    if (ctx.file && navigator.canShare && navigator.share && navigator.canShare({ files: [ctx.file] })) {
+      navigator.share({ files: [ctx.file], title: name }).catch(function (e) {
+        if (!e || e.name !== 'AbortError') downloadBlob(ctx.blob, name);
+      });
+    } else downloadBlob(ctx.blob, name);
+  }
+  function currentSnapshot() {
+    var keys = {};
+    getAllItems().forEach(function (it) { keys[it.key] = 1; });
+    function pick(obj) { var o = {}; Object.keys(obj).forEach(function (k) { if (keys[k] && obj[k]) o[k] = obj[k]; }); return o; }
+    return { name: defaultName(), checklist: state.activeChecklist, date: new Date().toISOString().split('T')[0],
+      elevatorInfo: JSON.parse(JSON.stringify(state.elevatorInfo)), itemStatuses: pick(state.itemStatuses), itemComments: pick(state.itemComments) };
   }
 
   // ===================== UI SIZE / TABLET CONTROLS =====================
@@ -1247,6 +1722,7 @@
     setupEventDelegation();
     setupUiControl();
     setupCompactHeader();
+    setupOutbox();
     if (state.scrollPosition) setTimeout(function () { window.scrollTo(0, state.scrollPosition); }, 0);
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveState(); });
     window.addEventListener('beforeunload', saveState);

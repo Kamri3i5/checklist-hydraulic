@@ -1525,3 +1525,26 @@ html.header-free #app-header { position: absolute; }
 #to-top.visible { opacity: .85; transform: none; pointer-events: auto; }
 #to-top:hover { opacity: 1; }
 @media print { #to-top, .header-handle { display: none !important; } }
+
+/* ===== Send to office ===== */
+.btn-outbox { border-color: #d97706 !important; color: #b45309 !important; background: #fffbeb !important; }
+.send-entry { font-weight: 600; margin-bottom: 0.75rem; word-break: break-word; }
+.send-status { font-size: 1rem; padding: 0.6rem 0.75rem; border-radius: var(--radius); background: var(--gray-100); margin-bottom: 0.6rem; }
+.send-status.ok { background: #ecfdf5; color: #047857; }
+.send-status.warn { background: #fffbeb; color: #b45309; }
+.send-status.err { background: #fef2f2; color: #b91c1c; }
+.send-hint { font-size: 0.8rem; color: var(--gray-500); }
+.send-footer { flex-wrap: wrap; }
+.send-footer button:disabled { opacity: 0.5; cursor: default; }
+.history-actions .btn-send { border-color: var(--success); color: var(--success); }
+.hist-sent { color: var(--success); font-weight: 600; }
+@media print { .btn-outbox, #send-modal { display: none !important; } }
+.send-setup-toggle { margin-top: 0.75rem; background: none; border: none; color: var(--primary); font-size: 0.9rem; cursor: pointer; padding: 0.25rem 0; }
+.send-setup { display: none; margin-top: 0.5rem; padding: 0.75rem; border: 0.0625rem solid var(--gray-200); border-radius: var(--radius); }
+.send-setup.open { display: block; }
+.send-setup label { display: block; font-size: 0.85rem; color: var(--gray-500); margin-bottom: 0.6rem; }
+.send-setup input { display: block; width: 100%; margin-top: 0.25rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font-size: 1rem; border: 0.0625rem solid var(--gray-300); border-radius: var(--radius); }
+.send-setup button { min-height: 2.5rem; padding: 0.4rem 1rem; border-radius: var(--radius); border: 0.0625rem solid var(--primary); cursor: pointer; }
+.send-setup-result { margin-top: 0.5rem; font-size: 0.9rem; }
+.send-setup-result.ok { color: #047857; }
+.send-setup-result.err { color: #b91c1c; }

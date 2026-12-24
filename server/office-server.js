@@ -25,7 +25,9 @@ const KEY = String(cfg.key || '');
 const INBOX = path.resolve(__dirname, cfg.inboxDir || 'inbox');
 const AUTO_PRINT = cfg.autoPrint !== false;
 const PRINTER = String(cfg.printer || '');           // empty = default printer
-const ORIGINS = (cfg.allowedOrigins || ['https://kamri3i5.github.io']).map(String);
+// Sites allowed to send from the browser. The GitHub Pages site is always allowed, whatever config.json says.
+const ORIGINS = ['https://kamri3i5.github.io'].concat(Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : cfg.allowedOrigins ? [cfg.allowedOrigins] : [])
+  .map(o => String(o).trim().replace(/\/+$/, '').toLowerCase()).filter((o, i, a) => o && a.indexOf(o) === i);
 const MAX_BYTES = 20 * 1024 * 1024;
 // Tablet apps to serve: { "electric": "apps/electric", ... }. Default: every sub-folder of apps/ with an index.html.
 const APPS = {};
@@ -91,12 +93,17 @@ function keyOk(k, req) {
 }
 function cors(req, res) {
   const o = req.headers.origin;
-  if (o && ORIGINS.indexOf(o) !== -1) {
+  res.setHeader('Vary', 'Origin');
+  if (o && ORIGINS.indexOf(String(o).toLowerCase()) !== -1) {
     res.setHeader('Access-Control-Allow-Origin', o);
-    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'X-Office-Key');
-    res.setHeader('Access-Control-Max-Age', '86400');
+    res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || 'X-Office-Key, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+    // Chrome/Edge "Private Network Access": on a PC inside the Tailscale network the ts.net name points to a
+    // private 100.x address, and the browser asks for this permission before a public site may call it.
+    if (req.headers['access-control-request-private-network']) res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  } else if (o && req.method === 'OPTIONS') {
+    log('CORS: запрос с сайта ' + o + ' не разрешён (allowedOrigins в config.json)');
   }
 }
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); }
@@ -286,6 +293,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(PORT, cfg.host || '127.0.0.1', () => {
   log('Сервер чек-листов запущен: http://localhost:' + PORT + '  (папка ' + INBOX + ')');
+  log('Разрешённые сайты для отправки: ' + ORIGINS.join(', '));
   if (Object.keys(APPS).length) log('Приложения для планшета: ' + Object.keys(APPS).map(k => '/' + k + '/').join(', '));
   if (AUTO_PRINT && process.platform === 'win32' && !sumatraPath()) log('ВНИМАНИЕ: SumatraPDF не найден — файлы будут приниматься, но не печататься.');
 });

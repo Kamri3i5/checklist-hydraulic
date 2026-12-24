@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Входящие чек-листы</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #fff; --text: #111827; --muted: #6b7280; --line: #e5e7eb;
+    --blue: #1e5aa8; --blue-soft: #e8f0fb; --green: #15803d; --green-soft: #e8f7ee;
+    --red: #c81e1e; --red-soft: #fdecec; --amber: #b45309; --amber-soft: #fff4e0;
+    --radius: 14px; --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, "Segoe UI", Roboto, system-ui, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 22px 20px 60px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  header h1 { font-size: 22px; margin: 0; flex: 1; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 13px; font-weight: 400; display: block; margin-top: 2px; }
+  .btn { border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: #f9fafb; }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.primary:hover { background: #174a8c; }
+  .btn.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); }
+  .btn.small { padding: 6px 11px; font-size: 13px; border-radius: 8px; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; }
+  .stat b { display: block; font-size: 28px; line-height: 1.1; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .stat.warn b { color: var(--amber); } .stat.bad b { color: var(--red); }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .filters input, .filters select { font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: #fff; }
+  .filters input { flex: 1; min-width: 220px; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; display: grid; grid-template-columns: 46px 1fr auto auto; gap: 14px; align-items: center; }
+  .card.new { box-shadow: var(--shadow), inset 4px 0 0 var(--blue); }
+  .ava { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 16px; }
+  .who { font-weight: 700; font-size: 16px; }
+  .lift { margin-top: 1px; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 3px; }
+  .meta a { color: var(--blue); text-decoration: none; margin-left: 8px; }
+  .badge { font-weight: 700; font-size: 13px; border-radius: 999px; padding: 6px 12px; white-space: nowrap; }
+  .badge.ok { background: var(--green-soft); color: var(--green); }
+  .badge.bad { background: var(--red-soft); color: var(--red); }
+  .badge.part { background: var(--amber-soft); color: var(--amber); }
+  .pr { text-align: right; min-width: 150px; }
+  .pr .done { color: var(--green); font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+  .pr .err { color: var(--red); font-size: 12px; margin-bottom: 6px; max-width: 200px; margin-left: auto; }
+  .empty { text-align: center; color: var(--muted); padding: 50px 0; }
+  .insp { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .icard { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; cursor: pointer; }
+  .icard:hover { box-shadow: var(--shadow), 0 0 0 2px var(--blue-soft); }
+  .icard .top { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .nums div { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+  .nums b { display: block; font-size: 20px; }
+  .nums span { font-size: 12px; color: var(--muted); }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 720px) {
+    .card { grid-template-columns: 40px 1fr; }
+    .ava { width: 40px; height: 40px; font-size: 14px; }
+    .badge, .pr { grid-column: 2; justify-self: start; text-align: left; }
+    .pr .err { margin-left: 0; }
+    .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; } .stat b { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="title">Входящие чек-листы<span class="sub" id="subtitle"></span></h1>
+    <button class="btn" id="tab-btn">Инспекторы</button>
+    <button class="btn primary" id="print-new">Печатать новые</button>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><b id="s-today">0</b><span>пришло сегодня</span></div>
+    <div class="stat warn"><b id="s-wait">0</b><span>ждут печати</span></div>
+    <div class="stat bad"><b id="s-bad">0</b><span>с несоответствиями</span></div>
+  </div>
+
+  <div class="filters">
+    <input id="q" type="search" placeholder="Поиск: инспектор, адрес, номер лифта">
+    <select id="f-app"><option value="">Все лифты</option><option value="electric">Электр</option><option value="hydraulic">Гидравлик</option></select>
+    <select id="f-type"><option value="">Все осмотры</option><option value="dastlabki">Первичный</option><option value="davriy">Периодический</option></select>
+    <select id="f-period"><option value="">За всё время</option><option value="today">Сегодня</option><option value="week">7 дней</option></select>
+  </div>
+
+  <div id="view"></div>
+  <div class="foot" id="foot"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  var data = { records: [] }, tab = location.pathname === '/inspectors' ? 'insp' : 'inbox';
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(function () { t.classList.remove('show'); }, 2500); }
+  var APP = { electric: 'Электр', hydraulic: 'Гидравлик' }, TYPE = { dastlabki: 'Первичный осмотр', davriy: 'Периодический осмотр' };
+  var COLORS = ['#1e5aa8', '#0f766e', '#7c3aed', '#b45309', '#be185d', '#2563eb', '#15803d', '#9333ea'];
+  function color(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return COLORS[h % COLORS.length]; }
+  function initials(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
+  function d(iso) { return iso ? new Date(iso) : null; }
+  function sameDay(a, b) { return a && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+  function fmtTime(iso) {
+    var x = d(iso); if (!x) return ''; var now = new Date();
+    var hm = x.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay(x, now)) return 'сегодня ' + hm;
+    var y = new Date(now); y.setDate(now.getDate() - 1);
+    if (sameDay(x, y)) return 'вчера ' + hm;
+    return x.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + hm;
+  }
+  function plural(n, a, b, c) { var m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; }
+  function badge(r) {
+    if (r.noncompliant > 0) return '<span class="badge bad">' + r.noncompliant + ' ' + plural(r.noncompliant, 'несоответствие', 'несоответствия', 'несоответствий') + '</span>';
+    if (r.unchecked) return '<span class="badge part">Не завершён · ' + r.unchecked + ' не проверено</span>';
+    return '<span class="badge ok">Всё в норме</span>';
+  }
+  function filtered() {
+    var q = $('q').value.trim().toLowerCase(), app = $('f-app').value, type = $('f-type').value, per = $('f-period').value, now = new Date();
+    return data.records.filter(function (r) {
+      if (app && r.app !== app) return false;
+      if (type && r.type !== type) return false;
+      if (per === 'today' && !sameDay(d(r.receivedAt), now)) return false;
+      if (per === 'week' && (!r.receivedAt || now - d(r.receivedAt) > 7 * 864e5)) return false;
+      if (q && (r.inspector + ' ' + r.address + ' ' + r.liftId + ' ' + r.serial + ' ' + r.title).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+  }
+  function renderStats() {
+    var now = new Date(), rs = data.records;
+    $('s-today').textContent = rs.filter(function (r) { return sameDay(d(r.receivedAt), now); }).length;
+    $('s-wait').textContent = rs.filter(function (r) { return !r.printedAt; }).length;
+    $('s-bad').textContent = rs.filter(function (r) { return r.noncompliant > 0; }).length;
+  }
+  function cardHtml(r) {
+    var who = r.inspector || 'Инспектор не указан', lift = [r.address, r.liftId || r.serial].filter(Boolean).join(' · ') || r.title;
+    var meta = [APP[r.app] || '', TYPE[r.type] || r.typeName || '', fmtTime(r.receivedAt)].filter(Boolean).join(' · ');
+    if (r.sends > 1) meta += ' · отправлен ' + r.sends + ' раза';
+    var pr;
+    if (r.printedAt) pr = '<div class="done">✓ Напечатано' + (r.printCount > 1 ? ' (' + r.printCount + ')' : '') + '</div><button class="btn small" data-print="' + esc(r.id) + '">Печатать ещё раз</button>';
+    else pr = (r.printError ? '<div class="err">' + esc(r.printError) + '</div>' : '') + '<button class="btn small primary" data-print="' + esc(r.id) + '">Печать</button>';
+    return '<div class="card' + (r.printedAt ? '' : ' new') + '">' +
+      '<div class="ava" style="background:' + color(who) + '">' + esc(initials(who)) + '</div>' +
+      '<div><div class="who">' + esc(who) + '</div><div class="lift">' + esc(lift) + '</div>' +
+      '<div class="meta">' + esc(meta) + '<a href="/files/' + encodeURIComponent(r.id) + '" target="_blank">Открыть PDF</a></div></div>' +
+      badge(r) + '<div class="pr">' + pr + '</div></div>';
+  }
+  function renderInbox() {
+    var rs = filtered();
+    $('view').innerHTML = rs.length ? '<div class="list">' + rs.map(cardHtml).join('') + '</div>'
+      : '<div class="empty">' + (data.records.length ? 'Ничего не найдено' : 'Пока ничего не пришло. Как только инспектор сохранит чек-лист, он появится здесь.') + '</div>';
+  }
+  function renderInspectors() {
+    var by = {};
+    filtered().forEach(function (r) {
+      var k = r.inspector || 'Инспектор не указан';
+      var x = by[k] || (by[k] = { name: k, lifts: 0, withNc: 0, nc: 0, last: '', electric: 0, hydraulic: 0, today: 0 });
+      x.lifts++; x.nc += r.noncompliant || 0; if (r.noncompliant > 0) x.withNc++;
+      if (r.app === 'electric') x.electric++; if (r.app === 'hydraulic') x.hydraulic++;
+      if (sameDay(d(r.receivedAt), new Date())) x.today++;
+      if (!x.last || r.receivedAt > x.last) x.last = r.receivedAt;
+    });
+    var list = Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.lifts - a.lifts; });
+    $('view').innerHTML = list.length ? '<div class="insp">' + list.map(function (x) {
+      return '<div class="icard" data-who="' + esc(x.name) + '"><div class="top"><div class="ava" style="background:' + color(x.name) + '">' + esc(initials(x.name)) + '</div>' +
+        '<div><div class="who">' + esc(x.name) + '</div><div class="meta">последний: ' + esc(fmtTime(x.last)) + '</div></div></div>' +
+        '<div class="nums"><div><b>' + x.lifts + '</b><span>' + plural(x.lifts, 'лифт проверен', 'лифта проверено', 'лифтов проверено') + '</span></div>' +
+        '<div><b style="color:var(--red)">' + x.nc + '</b><span>' + plural(x.nc, 'несоответствие', 'несоответствия', 'несоответствий') + ' найдено</span></div>' +
+        '<div><b>' + x.today + '</b><span>сегодня</span></div></div>' +
+        '<div class="meta" style="margin-top:10px">Электр: ' + x.electric + ' · Гидравлик: ' + x.hydraulic + ' · с несоответствиями: ' + x.withNc + '</div></div>';
+    }).join('') + '</div>' : '<div class="empty">Пока нет данных</div>';
+  }
+  function render() {
+    renderStats();
+    $('tab-btn').textContent = tab === 'insp' ? '← Входящие' : 'Инспекторы';
+    $('title').firstChild.nodeValue = tab === 'insp' ? 'Инспекторы' : 'Входящие чек-листы';
+    $('subtitle').textContent = (data.autoPrint ? 'Автопечать включена' : 'Автопечать выключена') + (data.printer ? ' · ' + data.printer : '');
+    if (tab === 'insp') renderInspectors(); else renderInbox();
+    $('foot').textContent = 'Обновлено ' + new Date().toLocaleTimeString('ru-RU') + ' · обновляется само';
+  }
+  function load() {
+    return fetch('/api/list', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) { data = j; render(); })
+      .catch(function () { $('foot').textContent = 'Нет связи с сервером, пробую снова…'; });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-print]');
+    if (b) {
+      b.disabled = true; b.textContent = 'Печатаю…';
+      fetch('/api/print/' + encodeURIComponent(b.getAttribute('data-print')), { method: 'POST' }).then(function (r) { return r.json(); })
+        .then(function (j) { toast(j.ok ? 'Отправлено на принтер' : 'Ошибка печати: ' + (j.error || '')); load(); })
+        .catch(function () { toast('Нет связи с сервером'); load(); });
+      return;
+    }
+    var ic = e.target.closest('[data-who]');
+    if (ic) { $('q').value = ic.getAttribute('data-who'); tab = 'inbox'; history.replaceState(null, '', '/'); render(); return; }
+  });
+  $('tab-btn').addEventListener('click', function () { tab = tab === 'insp' ? 'inbox' : 'insp'; history.replaceState(null, '', tab === 'insp' ? '/inspectors' : '/'); render(); });
+  $('print-new').addEventListener('click', function () {
+    var b = this; b.disabled = true;
+    fetch('/api/print-new', { method: 'POST' }).then(function (r) { return r.json(); })
+      .then(function (j) { toast(j.count ? 'На печать: ' + j.count : 'Новых нет, всё уже напечатано'); })
+      .catch(function () { toast('Нет связи с сервером'); }).then(function () { b.disabled = false; load(); });
+  });
+  ['q', 'f-app', 'f-type', 'f-period'].forEach(function (id) { $(id).addEventListener('input', render); });
+  load(); setInterval(load, 15000);
+})();
+</script>
+</body>
+</html>

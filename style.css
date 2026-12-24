@@ -1548,3 +1548,5 @@ html.header-free #app-header { position: absolute; }
 .send-setup-result { margin-top: 0.5rem; font-size: 0.9rem; }
 .send-setup-result.ok { color: #047857; }
 .send-setup-result.err { color: #b91c1c; }
+.save-hint { font-size: 0.8rem; color: var(--gray-500); margin-top: 0.3rem; }
+#save-inspector-input.invalid { border-color: var(--danger, #dc2626) !important; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15); }

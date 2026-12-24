@@ -96,6 +96,11 @@
     connFail: 'Серверга уланиб бўлмади (компьютер ўчиқми ёки интернет йўқми?)',
     badAddress: 'Манзил https:// билан бошланиши керак',
     createdAt: 'Яратилди',
+    inspectorRequired: 'Инспектор (Ф.И.Ш.)',
+    inspectorHint: 'Планшет исмингизни эслаб қолади. Ҳар бир далолатнома шу ном билан офисга боради.',
+    summaryBox: 'Натижа',
+    ncList: 'Мос келмайдиган бандлар',
+    allOk: 'Барча текширилган бандлар мос келади',
     page: 'бет'
   };
   const TXT_RU = {
@@ -189,6 +194,11 @@
     connFail: 'Не удалось подключиться к серверу (компьютер выключен или нет интернета?)',
     badAddress: 'Адрес должен начинаться с https://',
     createdAt: 'Создано',
+    inspectorRequired: 'Инспектор (ФИО)',
+    inspectorHint: 'Планшет запомнит имя. Каждый акт уходит в офис с этим именем.',
+    summaryBox: 'Итог',
+    ncList: 'Несоответствующие пункты',
+    allOk: 'Все проверенные пункты соответствуют',
     page: 'стр.'
   };
   function t(k) { var d = state.lang === 'ru' ? TXT_RU : TXT_UZ; return d[k] || TXT_UZ[k] || k; }
@@ -289,6 +299,10 @@
     ['elevatorInfo', 'itemStatuses', 'itemComments', 'commentVisible', 'detailsVisible', 'collapsedSections', 'collapsedSubsections']
       .forEach(function (k) { if (!state[k] || typeof state[k] !== 'object') state[k] = {}; });
   }
+  // The inspector's name is remembered on the device and filled into every new inspection.
+  var INSPECTOR_KEY = CFG.storagePrefix + '_inspector';
+  function rememberedInspector() { try { return localStorage.getItem(INSPECTOR_KEY) || ''; } catch (e) { return ''; } }
+  function rememberInspector(n) { try { if (n && n.trim()) localStorage.setItem(INSPECTOR_KEY, n.trim()); } catch (e) { /* */ } }
   function getHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch (e) { return []; } }
   function setHistory(h) { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); } catch (e) { /* */ } }
 
@@ -724,7 +738,10 @@
         '<button id="confirm-no">' + t('no') + '</button></div></div></div></div></div>' +
       '<div class="modal-overlay" id="save-modal"><div class="modal" style="max-width:450px">' +
         '<div class="modal-header"><h2>' + t('save') + '</h2><button class="modal-close" data-close-modal="save-modal">&#10005;</button></div>' +
-        '<div class="modal-body"><div class="field-group"><label>' + t('inspectionName') + '</label>' +
+        '<div class="modal-body"><div class="field-group"><label>' + t('inspectorRequired') + ' *</label>' +
+        '<input type="text" id="save-inspector-input" autocomplete="name" autocapitalize="words">' +
+        '<div class="save-hint">' + t('inspectorHint') + '</div></div>' +
+        '<div class="field-group"><label>' + t('inspectionName') + '</label>' +
         '<input type="text" id="save-name-input" placeholder="' + t('enterName') + '"></div></div>' +
         '<div class="modal-footer"><button data-close-modal="save-modal">' + t('cancel') + '</button>' +
         '<button id="save-confirm-btn" class="btn-primary">' + t('ok') + '</button></div></div></div>' +
@@ -976,6 +993,14 @@
       }
       if (target.closest('#confirm-no')) { document.getElementById('confirm-modal').classList.remove('active'); confirmCallback = null; return; }
       if (target.closest('#save-confirm-btn')) {
+        var insInput = document.getElementById('save-inspector-input');
+        var insName = insInput ? insInput.value.trim() : '';
+        if (!insName) { insInput.classList.add('invalid'); insInput.focus(); return; }
+        if (insName !== state.elevatorInfo.inspectorName) {
+          state.elevatorInfo.inspectorName = insName;
+          var infoIns = document.getElementById('info-inspectorName'); if (infoIns) infoIns.value = insName;
+        }
+        rememberInspector(insName); saveState();
         var nameInput = document.getElementById('save-name-input');
         var name = nameInput ? nameInput.value.trim() : '';
         if (!name) { nameInput.focus(); return; }
@@ -1028,6 +1053,7 @@
       }
       if (target.dataset && target.dataset.info) {
         state.elevatorInfo[target.dataset.info] = target.value;
+        if (target.dataset.info === 'inspectorName') rememberInspector(target.value);
         var ic = document.getElementById('info-count'); if (ic) ic.textContent = infoFilledCount();
         scheduleSave();
       }
@@ -1050,7 +1076,10 @@
     document.getElementById('save-modal').classList.add('active');
     var ni = document.getElementById('save-name-input');
     ni.value = defaultName();
-    setTimeout(function () { ni.focus(); }, 100);
+    var ii = document.getElementById('save-inspector-input');
+    ii.value = state.elevatorInfo.inspectorName || rememberedInspector();
+    ii.classList.remove('invalid');
+    setTimeout(function () { (ii.value ? ni : ii).focus(); }, 100);
   }
   // A history entry keeps only the active department's answers.
   function saveCurrentToHistory(name) {
@@ -1130,7 +1159,7 @@
     state.itemComments = {};
     state.commentVisible = {};
     state.detailsVisible = {};
-    state.elevatorInfo = { inspectionDate: new Date().toISOString().split('T')[0] };
+    state.elevatorInfo = { inspectionDate: new Date().toISOString().split('T')[0], inspectorName: rememberedInspector() };
     state.collapsedSections = {};
     state.collapsedSubsections = {};
     state.filter = 'all';
@@ -1206,6 +1235,26 @@
     content.push({ text: t('printTitle'), style: 'h1' });
     content.push({ text: pdfText(L(cl, 'title')), style: 'clTitle' });
 
+    // Result at a glance: big numbers + inspector / lift / date line
+    var o = getStats(itemsOf(cl), st);
+    function box(num, label, color, fill) {
+      return { stack: [{ text: String(num), fontSize: 18, bold: true, color: color, alignment: 'center' },
+        { text: label, fontSize: 7.5, color: '#444', alignment: 'center', margin: [0, 1, 0, 0] }], fillColor: fill, margin: [0, 5, 0, 5] };
+    }
+    var head = [entryInfoVal(info, { k: 'inspectorName' }), entryInfoVal(info, { k: 'address' }),
+      [info.liftId, info.serialNumber || info.regNumber].filter(Boolean).map(pdfText).join(' / '), entryInfoVal(info, { k: 'inspectionDate' })].filter(Boolean);
+    content.push({ table: { widths: ['*', '*', '*', '*', '*'], body: [
+      [{ text: t('summaryBox') + (head.length ? ':  ' + head.join('  ·  ') : ''), colSpan: 5, bold: true, fontSize: 9, fillColor: '#f2f4f7', margin: [2, 3, 2, 3] }, {}, {}, {}, {}],
+      [box(o.total, t('totalItems'), '#111', null), box(o.compliant, t('compliant'), '#15803d', '#ecfdf3'),
+        box(o.noncompliant, t('noncompliant'), '#c81e1e', o.noncompliant ? '#fdecec' : null),
+        box(o.na, t('na'), '#555', null), box(o.unchecked, t('unchecked'), o.unchecked ? '#b45309' : '#555', o.unchecked ? '#fff7e6' : null)]
+    ] }, layout: thinLayout(), margin: [0, 0, 0, 6] });
+    if (o.noncompliant) {
+      content.push({ text: t('noncompliant') + ': ' + o.noncompliant + ' / ' + o.total, color: '#c81e1e', bold: true, fontSize: 9, margin: [0, 0, 0, 8] });
+    } else if (o.done) {
+      content.push({ text: t('allOk'), color: '#15803d', bold: true, fontSize: 9, margin: [0, 0, 0, 8] });
+    }
+
     // Report form (same layout as the printed act)
     var cols = INFO_GROUPS[0].fields.length, body = [], widths = [], i;
     for (i = 0; i < cols; i++) widths.push('*');
@@ -1225,7 +1274,6 @@
     content.push({ table: { widths: widths, body: body, dontBreakRows: true }, layout: thinLayout(), margin: [0, 0, 0, 10] });
 
     // Summary
-    var o = getStats(itemsOf(cl), st);
     content.push({ text: t('printSummary'), style: 'h2' });
     content.push({ text: t('totalItems') + ': ' + o.total + '  |  ' + t('compliant') + ': ' + o.compliant + '  |  ' +
       t('noncompliant') + ': ' + o.noncompliant + '  |  ' + t('na') + ': ' + o.na + '  |  ' + t('unchecked') + ': ' + o.unchecked +
@@ -1248,18 +1296,18 @@
       sec.subsections.forEach(function (ss) {
         ss.items.forEach(function (it) {
           if (st[it.key] !== 'noncompliant') return;
-          fBody.push([{ text: pdfText(it.num) }, { text: pdfText(it.band) },
+          fBody.push([{ text: pdfText(it.num), color: '#c81e1e', bold: true }, { text: pdfText(it.band), color: '#c81e1e' },
             SEV_FILL[it.color] ? { text: '', fillColor: SEV_FILL[it.color] } : { text: '' },
-            { stack: [{ text: pdfText(L(it, 'text')) },
+            { stack: [{ text: pdfText(L(it, 'text')), color: '#7f1d1d' },
               { text: stageLabel(sec.num) + ' / ' + ss.num + '. ' + pdfText(L(ss, 'title')), style: 'sub' }] },
-            { text: pdfText(cm[it.key] || '') }]);
+            { text: pdfText(cm[it.key] || ''), bold: !!cm[it.key] }]);
         });
       });
     });
     if (fBody.length) {
       // The heading is the table's first header row, so it can never be left alone at the bottom of a page.
       fBody.unshift(['№', t('band'), '', t('workList'), t('comment')].map(function (h) { return { text: h, style: 'th' }; }));
-      fBody.unshift([{ text: t('noncompliant') + ' (' + o.noncompliant + ')', style: 'h2', colSpan: 5, border: [false, false, false, true], margin: [-4, 0, 0, 0] }, {}, {}, {}, {}]);
+      fBody.unshift([{ text: t('ncList') + ' (' + o.noncompliant + ')', style: 'h2', color: '#c81e1e', colSpan: 5, border: [false, false, false, true], margin: [-4, 0, 0, 0] }, {}, {}, {}, {}]);
       content.push({ table: { headerRows: 2, keepWithHeaderRows: 1, widths: [34, 42, 8, '*', 140], body: fBody, dontBreakRows: true }, layout: thinLayout(), margin: [0, 0, 0, 10] });
     }
 
@@ -1321,6 +1369,18 @@
     return lines.filter(Boolean).join('\n').slice(0, 1000);
   }
 
+  // Structured data for the office inbox: who, which lift, which inspection, and the result.
+  function sendMeta(entry) {
+    var cl = findChecklist(entry.checklist) || CHECKLISTS[0], info = entry.elevatorInfo || {};
+    var s = getStats(itemsOf(cl), entry.itemStatuses || {});
+    return JSON.stringify({ v: 1, entryId: entry.id || null, kind: CFG.kind || '', checklist: cl.id,
+      type: /^davriy/.test(cl.id) ? 'davriy' : 'dastlabki', typeName: L(cl, 'name'),
+      inspector: info.inspectorName || '', address: info.address || '', liftId: info.liftId || '',
+      serial: info.serialNumber || info.regNumber || '', reportNo: info.reportNo || '',
+      date: info.inspectionDate || entry.date || '', lang: state.lang,
+      total: s.total, compliant: s.compliant, noncompliant: s.noncompliant, na: s.na, unchecked: s.unchecked });
+  }
+
   // ---------- Outbox (IndexedDB): jobs survive closing the app and no internet ----------
   var OUTBOX_DB = CFG.storagePrefix + '_outbox';
   var outboxCount = 0, flushing = false, dbPromise = null;
@@ -1372,6 +1432,7 @@
     fd.append('caption', job.caption || '');
     fd.append('app', CFG.kind || '');
     fd.append('uid', job.uid || '');
+    if (job.meta) fd.append('meta', job.meta);
     return fetch(c.endpoint + '/upload', { method: 'POST', body: fd, headers: { 'X-Office-Key': c.key } }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok || !j.ok) { var e = new Error((j && j.error) || ('HTTP ' + r.status)); e.auth = r.status === 401; throw e; }
@@ -1426,7 +1487,7 @@
     return blobToBuffer(blob).then(function (data) { return queueAndSendData(entry, data); });
   }
   function queueAndSendData(entry, data) {
-    var job = { data: data, uid: newUid(), filename: pdfFileName(entry), caption: sendCaption(entry), entryId: entry.id || null, createdAt: new Date().toISOString(), tries: 0 };
+    var job = { data: data, uid: newUid(), meta: sendMeta(entry), filename: pdfFileName(entry), caption: sendCaption(entry), entryId: entry.id || null, createdAt: new Date().toISOString(), tries: 0 };
     return idb('readwrite', function (s) { return s.add(job); }).then(function (id) {
       job.id = id;
       refreshOutboxCount();
@@ -1718,6 +1779,7 @@
     if (m && findChecklist(m[0])) state.activeChecklist = m[0];
     setActiveChecklist(state.activeChecklist);
     if (!state.elevatorInfo.inspectionDate) state.elevatorInfo.inspectionDate = new Date().toISOString().split('T')[0];
+    if (!state.elevatorInfo.inspectorName && rememberedInspector()) state.elevatorInfo.inspectorName = rememberedInspector();
     render();
     setupEventDelegation();
     setupUiControl();

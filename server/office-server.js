@@ -183,36 +183,62 @@ function printPdf(name) {
     }
     execFile(cmd[0], cmd[1], { timeout: 120000, windowsHide: true }, err => {
       if (err) { meta.printError = String(err.message).slice(0, 300); log('Ошибка печати:', name, err.message); }
-      else { meta.printedAt = new Date().toISOString(); delete meta.printError; log('Напечатано:', name); }
+      else { meta.printedAt = new Date().toISOString(); meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; log('Напечатано:', name); }
       writeMeta(name, meta); resolve();
     });
   }));
   return printChain;
 }
 
-// ---------- inbox page ----------
-function inboxHtml() {
-  const rows = listPdfs().slice(0, 300).map(f => {
-    const m = readMeta(f), enc = encodeURIComponent(f);
-    const st = m.printedAt ? '<span class="ok">напечатано ' + esc(new Date(m.printedAt).toLocaleString()) + '</span>'
-      : m.printError ? '<span class="err">' + esc(m.printError) + '</span>' : '<span class="wait">не напечатано</span>';
-    return '<tr><td class="t">' + esc(m.receivedAt ? new Date(m.receivedAt).toLocaleString() : '') + '</td>' +
-      '<td><b>' + esc(m.title || f) + '</b><div class="cap">' + esc(m.caption || '').replace(/\n/g, '<br>') + '</div></td>' +
-      '<td>' + st + '</td><td class="a"><a href="/files/' + enc + '" target="_blank">Открыть</a>' +
-      '<form method="post" action="/print/' + enc + '"><button>Печать</button></form></td></tr>';
-  }).join('');
-  return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<meta http-equiv="refresh" content="30"><title>Входящие чек-листы</title><style>' +
-    'body{font:15px system-ui,sans-serif;margin:20px;color:#111}h1{font-size:20px}table{border-collapse:collapse;width:100%}' +
-    'td,th{border-bottom:1px solid #ddd;padding:8px;vertical-align:top;text-align:left}.t{white-space:nowrap;color:#555}.cap{color:#555;font-size:13px;margin-top:4px}' +
-    '.a{white-space:nowrap}.a form{display:inline;margin-left:8px}button{padding:4px 12px;cursor:pointer}.ok{color:#15803d}.err{color:#b91c1c}.wait{color:#b45309}' +
-    '</style></head><body><h1>Входящие чек-листы</h1><p>Папка: ' + esc(INBOX) + ' · автопечать: ' + (AUTO_PRINT ? 'вкл' : 'выкл') +
-    (PRINTER ? ' · принтер: ' + esc(PRINTER) : ' · принтер по умолчанию') + '</p>' +
-    (Object.keys(APPS).length ? '<p>Приложения для планшета: ' + Object.keys(APPS).map(k => '<a href="/' + k + '/" target="_blank">/' + k + '/</a>').join(' · ') +
-      ' (на iPad открывать по адресу Tailscale, а не localhost)</p>' : '') +
-    '<table><thead><tr><th>Получено</th><th>Чек-лист</th><th>Печать</th><th></th></tr></thead><tbody>' +
-    (rows || '<tr><td colspan="4">Пока пусто</td></tr>') + '</tbody></table></body></html>';
+// ---------- inbox data ----------
+// One record per received act, built from the .json next to the PDF. Older files (sent before the tablet
+// started sending "meta") are read from their caption, so they still show a name and a lift.
+function parseMeta(str) {
+  let m = {}; try { m = JSON.parse(String(str || '{}')); } catch (e) { return {}; }
+  const t = (v, n) => String(v == null ? '' : v).replace(/[\r\n\t]+/g, ' ').trim().slice(0, n || 200);
+  const num = v => { const x = Number(v); return isFinite(x) && x >= 0 ? Math.round(x) : 0; };
+  return { entryId: t(m.entryId, 40), kind: t(m.kind, 20).replace(/[^a-z]/gi, ''), checklist: t(m.checklist, 40),
+    type: m.type === 'davriy' ? 'davriy' : m.type === 'dastlabki' ? 'dastlabki' : '', typeName: t(m.typeName, 60),
+    inspector: t(m.inspector, 120), address: t(m.address, 200), liftId: t(m.liftId, 80), serial: t(m.serial, 80),
+    reportNo: t(m.reportNo, 80), date: t(m.date, 20), total: num(m.total), compliant: num(m.compliant),
+    noncompliant: num(m.noncompliant), na: num(m.na), unchecked: num(m.unchecked) };
 }
+function recordOf(name) {
+  const m = readMeta(name), info = m.info || {}, cap = String(m.caption || '');
+  const lines = cap.split('\n').map(x => x.trim()).filter(Boolean);
+  const insp = /^(Инспектор|Inspector)[^:]*:\s*(.+)$/im.exec(cap);
+  const typeName = info.typeName || (lines[0] && lines[0].indexOf(' — ') !== -1 ? lines[0].split(' — ').pop() : '');
+  const statLine = lines.filter(l => /·/.test(l) && /\d+\/\d+/.test(l)).pop() || '';
+  const nums = statLine.match(/\d+/g) || [];
+  return {
+    id: name, receivedAt: m.receivedAt || '', app: m.app || info.kind || '',
+    type: info.type || (/даврий|период/i.test(typeName) ? 'davriy' : /дастлабки|первичн/i.test(typeName) ? 'dastlabki' : ''),
+    typeName: typeName, inspector: info.inspector || (insp ? insp[2].trim() : ''),
+    address: info.address || (lines[1] && !/:/.test(lines[1]) ? lines[1] : ''), liftId: info.liftId || '', serial: info.serial || '',
+    date: info.date || '', total: info.total || (nums.length >= 5 ? +nums[4] : 0), compliant: info.compliant || (nums[0] ? +nums[0] : 0),
+    noncompliant: m.info ? info.noncompliant : (nums[1] ? +nums[1] : 0), unchecked: m.info ? info.unchecked : null,
+    title: m.title || name, printedAt: m.printedAt || '', printError: m.printError || '', printCount: m.printCount || (m.printedAt ? 1 : 0),
+    sends: m.sends || 1, entryId: info.entryId || ''
+  };
+}
+// Same act sent twice (re-send from history, lost answer, older copies): shown once, newest file wins.
+function listRecords() {
+  const seen = {}, out = [];
+  for (const f of listPdfs()) {
+    const r = recordOf(f);
+    const key = r.entryId ? r.app + ':' + r.entryId : r.app + ':' + r.title + ':' + r.inspector + ':' + r.address + ':' + r.compliant + ':' + r.noncompliant;
+    if (seen[key]) { seen[key].sends += r.sends; seen[key].dupes.push(f); if (r.printedAt && !seen[key].printedAt) seen[key].printedAt = r.printedAt; continue; }
+    r.dupes = []; seen[key] = r; out.push(r);
+  }
+  return out;
+}
+function findByEntry(app, entryId) {
+  if (!entryId) return null;
+  for (const f of listPdfs()) { const m = readMeta(f); if (m.info && m.info.entryId === entryId && (m.app || '') === app) return f; }
+  return null;
+}
+const INBOX_HTML = path.join(__dirname, 'inbox.html');
+
 // Inbox and files: HTTP Basic auth, any user name, password = key.
 function basicOk(req) {
   const h = req.headers.authorization || '';
@@ -251,13 +277,23 @@ const server = http.createServer(async (req, res) => {
       const dup = findByUid(uid);
       if (dup) { log('Повтор, уже есть:', dup); return json(res, 200, { ok: true, id: dup, duplicate: true }); }
       const app = field(parts, 'app', 20).replace(/[^a-z]/gi, '');
+      const info = parts.meta ? parseMeta(field(parts, 'meta', 4000)) : null;
+      const same = info && findByEntry(app, info.entryId);
+      if (same) {
+        // The same saved inspection again (re-sent from history): keep one card, don't print twice.
+        const sm = readMeta(same); sm.sends = (sm.sends || 1) + 1; writeMeta(same, sm);
+        log('Тот же чек-лист отправлен повторно, не печатаю:', same);
+        return json(res, 200, { ok: true, id: same, duplicate: true });
+      }
       const title = cleanName(field(parts, 'filename', 200).replace(/\.pdf$/i, '')) || 'checklist';
       const now = new Date();
       let name = stamp(now) + (app ? '_' + app : '') + '_' + title + '.pdf';
       for (let i = 2; fs.existsSync(path.join(INBOX, name)); i++) name = name.replace(/(_\d+)?\.pdf$/i, '_' + i + '.pdf');
       fs.writeFileSync(path.join(INBOX, name), pdf);
-      writeMeta(name, { uid: uid, app: app, title: title, caption: field(parts, 'caption', 1000), receivedAt: now.toISOString() });
-      log('Получено:', name, '(' + Math.round(pdf.length / 1024) + ' КБ)');
+      const meta = { uid: uid, app: app, title: title, caption: field(parts, 'caption', 1000), receivedAt: now.toISOString() };
+      if (info) meta.info = info;
+      writeMeta(name, meta);
+      log('Получено:', name, info && info.inspector ? '— ' + info.inspector : '', '(' + Math.round(pdf.length / 1024) + ' КБ)');
       if (AUTO_PRINT) printPdf(name);
       return json(res, 200, { ok: true, id: name });
     }
@@ -269,8 +305,31 @@ const server = http.createServer(async (req, res) => {
     const auth = basicOk(req);
     if (auth === null) { res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Слишком много неверных паролей. Подождите 10 минут.'); }
     if (!auth) return askLogin(res);
-    if (req.method === 'GET' && p === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(inboxHtml());
+    // Buttons on the inbox page may only be pressed from the inbox page itself.
+    if (req.method === 'POST' && req.headers.origin && req.headers.origin.replace(/^https?:\/\//, '') !== req.headers.host) {
+      return json(res, 403, { ok: false, error: 'origin' });
+    }
+    if (req.method === 'GET' && (p === '/' || p === '/inspectors')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return fs.createReadStream(INBOX_HTML).on('error', () => res.destroy()).pipe(res);
+    }
+    if (req.method === 'GET' && p === '/api/list') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: true, now: new Date().toISOString(), autoPrint: AUTO_PRINT, printer: PRINTER || '',
+        apps: Object.keys(APPS), records: listRecords().slice(0, 1000) }));
+    }
+    if (req.method === 'POST' && p.indexOf('/api/print/') === 0) {
+      const name = p.slice(11);
+      if (!validPdfName(name)) return json(res, 404, { ok: false });
+      await printPdf(name);
+      const m = readMeta(name);
+      return json(res, 200, { ok: !m.printError, error: m.printError || undefined });
+    }
+    if (req.method === 'POST' && p === '/api/print-new') {
+      const todo = listRecords().filter(r => !r.printedAt).map(r => r.id);
+      todo.forEach(n => printPdf(n));
+      await printChain;
+      return json(res, 200, { ok: true, count: todo.length });
     }
     if (req.method === 'GET' && p.indexOf('/files/') === 0) {
       const name = p.slice(7);

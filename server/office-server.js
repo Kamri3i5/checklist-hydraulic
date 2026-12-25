@@ -227,26 +227,43 @@ function friendlyPrintError(err) {
   if (/ENOENT/.test(m)) return 'Не найдена программа для печати (SumatraPDF или lp).';
   return 'Не получилось напечатать. Проверьте, что принтер включён и выбран по умолчанию.';
 }
+const NO_PRINTER = 'Принтер не подключён. Подключи принтер и сделай его основным (по умолчанию), потом нажми «Печать» ещё раз.';
+// Is there a real paper printer to print on? "Microsoft Print to PDF" and the like don't count.
+function realPrinter(printer) {
+  if (printer && VIRTUAL_PRINTER.test(printer)) return false;
+  return process.platform !== 'win32' || !!printer; // lp uses its own default
+}
 let printChain = Promise.resolve();
-function printPdf(name) {
+// mode: 'print' = paper printer, 'save' = copy into the printed folder,
+// 'auto' = print if a real printer is set up, otherwise save (used by autoprint on arrival).
+function printPdf(name, mode) {
   printChain = printChain.then(() => targetPrinter()).then(printer => new Promise(resolve => {
     const file = path.join(INBOX, name);
+    const save = mode === 'save' || (mode === 'auto' && !realPrinter(printer));
     function done(ok, extra) {
       if (!fs.existsSync(file)) return resolve(); // deleted meanwhile
       const meta = readMeta(name); // read again: photos may have arrived while printing
-      if (ok) { meta.printedAt = new Date().toISOString(); meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; }
+      migrateMeta(meta);
+      const now = new Date().toISOString();
+      if (save) {
+        if (ok) { meta.savedAt = now; meta.saveCount = (meta.saveCount || 0) + 1; delete meta.saveError; }
+      } else if (ok) { meta.printedAt = now; meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; }
       Object.assign(meta, extra || {}); writeMeta(name, meta); resolve();
     }
-    // "Save as file" printer: no dialog, the PDF is saved straight into the printed folder.
-    if (printer && VIRTUAL_PRINTER.test(printer)) {
+    if (save) {
+      // No dialog: the PDF is copied straight into the printed folder with a readable name.
       try {
         const out = saveCopy(name);
-        log('Сохранено в папку (принтер «' + printer + '»):', path.join(PRINTED_DIR, out));
-        return done(true, { savedAs: out, printer: printer });
+        log('Сохранено в папку:', path.join(PRINTED_DIR, out));
+        return done(true, { savedAs: out });
       } catch (e) {
         log('Ошибка сохранения копии:', name, e.message);
-        return done(false, { printError: 'Не получилось сохранить копию в папку ' + PRINTED_DIR });
+        return done(false, { saveError: 'Не получилось сохранить копию в папку ' + PRINTED_DIR });
       }
+    }
+    if (!realPrinter(printer)) {
+      log('НЕ НАПЕЧАТАНО (нет настоящего принтера по умолчанию' + (printer ? ', сейчас «' + printer + '»' : '') + '):', name);
+      return done(false, { printError: NO_PRINTER });
     }
     const cmd = printCommand(file);
     if (!cmd) {
@@ -256,10 +273,20 @@ function printPdf(name) {
     execFile(cmd[0], cmd[1], { timeout: 90000, windowsHide: true }, err => {
       if (err) { log('Ошибка печати:', name, err.message); return done(false, { printError: friendlyPrintError(err) }); }
       log('Напечатано' + (printer ? ' на «' + printer + '»' : '') + ':', name);
-      done(true, { printer: printer || '', savedAs: undefined });
+      done(true, { printer: printer || '' });
     });
   }));
   return printChain;
+}
+// Older cards: when the default printer was "Print to PDF", a saved copy was recorded as printed.
+// Keep it as saved, so it still counts as waiting for paper.
+function migrateMeta(m) {
+  if (m.savedAs && m.printedAt && !m.savedAt && (!m.printer || VIRTUAL_PRINTER.test(m.printer))) {
+    m.savedAt = m.printedAt; m.saveCount = m.printCount || 1;
+    delete m.printedAt; delete m.printCount; delete m.printer;
+    if (m.printError && /папку/.test(m.printError)) { m.saveError = m.printError; delete m.printError; }
+  }
+  return m;
 }
 
 // ---------- inbox data ----------
@@ -276,7 +303,7 @@ function parseMeta(str) {
     noncompliant: num(m.noncompliant), na: num(m.na), unchecked: num(m.unchecked) };
 }
 function recordOf(name) {
-  const m = readMeta(name), cap = String(m.caption || '');
+  const m = migrateMeta(readMeta(name)), cap = String(m.caption || '');
   const info = Object.assign({}, m.info || {}, m.override || {});
   const lines = cap.split('\n').map(x => x.trim()).filter(Boolean);
   const insp = /^(Инспектор|Inspector)[^:]*:\s*(.+)$/im.exec(cap);
@@ -292,6 +319,7 @@ function recordOf(name) {
     noncompliant: m.info ? info.noncompliant : (nums[1] ? +nums[1] : 0), unchecked: m.info ? info.unchecked : null,
     title: m.title || name, printedAt: m.printedAt || '', printError: m.printError || '', printCount: m.printCount || (m.printedAt ? 1 : 0),
     sends: m.sends || 1, entryId: (m.info || {}).entryId || '', savedAs: m.savedAs || '', printer: m.printer || '',
+    savedAt: m.savedAt || '', saveCount: m.saveCount || (m.savedAt ? 1 : 0), saveError: m.saveError || '',
     photos: (m.photos || []).map(ph => ({ file: ph.file, itemNum: ph.itemNum, itemText: ph.itemText, takenAt: ph.takenAt, receivedAt: ph.receivedAt, size: ph.size, sha256: ph.sha256 })),
     edits: m.edits || [], edited: !!(m.edits && m.edits.length)
   };
@@ -304,6 +332,7 @@ function listRecords() {
     const key = r.entryId ? r.app + ':' + r.entryId : r.app + ':' + r.title + ':' + r.inspector + ':' + r.address + ':' + r.compliant + ':' + r.noncompliant;
     if (seen[key]) {
       seen[key].sends += r.sends; seen[key].dupes.push(f); if (r.printedAt && !seen[key].printedAt) seen[key].printedAt = r.printedAt;
+      if (r.savedAt && !seen[key].savedAt) { seen[key].savedAt = r.savedAt; seen[key].savedAs = seen[key].savedAs || r.savedAs; seen[key].saveCount = r.saveCount; }
       r.photos.forEach(ph => { ph.act = f; seen[key].photos.push(ph); });
       continue;
     }
@@ -374,7 +403,7 @@ const server = http.createServer(async (req, res) => {
       if (info) meta.info = info;
       writeMeta(name, meta);
       log('Получено:', name, info && info.inspector ? '— ' + info.inspector : '', '(' + Math.round(pdf.length / 1024) + ' КБ)');
-      if (AUTO_PRINT) printPdf(name);
+      if (AUTO_PRINT) printPdf(name, 'auto');
       return json(res, 200, { ok: true, id: name });
     }
 
@@ -426,7 +455,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const printer = await targetPrinter();
       return res.end(JSON.stringify({ ok: true, now: new Date().toISOString(), autoPrint: AUTO_PRINT, printer: printer || '',
-        toFolder: !!(printer && VIRTUAL_PRINTER.test(printer)), printedDir: PRINTED_DIR, adminEnabled: !!ADMIN_KEY,
+        printerReady: realPrinter(printer), printedDir: PRINTED_DIR, adminEnabled: !!ADMIN_KEY,
         apps: Object.keys(APPS), records: listRecords().slice(0, 1000) }));
     }
     if (req.method === 'GET' && p.indexOf('/printed/') === 0) {
@@ -436,12 +465,12 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename*=UTF-8\'\'' + encodeURIComponent(name) });
       return fs.createReadStream(path.join(PRINTED_DIR, name)).on('error', () => res.destroy()).pipe(res);
     }
-    if (req.method === 'POST' && p.indexOf('/api/print/') === 0) {
-      const name = p.slice(11);
+    if (req.method === 'POST' && (p.indexOf('/api/print/') === 0 || p.indexOf('/api/save/') === 0)) {
+      const save = p.indexOf('/api/save/') === 0, name = p.slice(save ? 10 : 11);
       if (!validPdfName(name)) return json(res, 404, { ok: false });
-      await printPdf(name);
-      const m = readMeta(name);
-      return json(res, 200, { ok: !m.printError, error: m.printError || undefined });
+      await printPdf(name, save ? 'save' : 'print');
+      const m = readMeta(name), err = save ? m.saveError : m.printError;
+      return json(res, 200, { ok: !err, error: err || undefined, savedAs: save ? m.savedAs : undefined });
     }
     if (req.method === 'GET' && p.indexOf('/photos/') === 0) {
       const rel = p.slice(8).split('/');
@@ -517,11 +546,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { ok: false });
     }
 
-    if (req.method === 'POST' && p === '/api/print-new') {
-      const todo = listRecords().filter(r => !r.printedAt).map(r => r.id);
-      todo.forEach(n => printPdf(n));
+    if (req.method === 'POST' && (p === '/api/print-new' || p === '/api/save-new')) {
+      const save = p === '/api/save-new';
+      if (!save && !realPrinter(await targetPrinter())) return json(res, 200, { ok: false, error: NO_PRINTER, count: 0 });
+      const todo = listRecords().filter(r => save ? !r.savedAt : !r.printedAt).map(r => r.id);
+      todo.forEach(n => printPdf(n, save ? 'save' : 'print'));
       await printChain;
-      return json(res, 200, { ok: true, count: todo.length });
+      const failed = todo.filter(n => { const m = readMeta(n); return save ? m.saveError : m.printError; }).length;
+      return json(res, 200, { ok: !failed, count: todo.length - failed, failed: failed });
     }
     if (req.method === 'GET' && p.indexOf('/files/') === 0) {
       const name = p.slice(7);
@@ -532,7 +564,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p.indexOf('/print/') === 0) {
       const name = p.slice(7);
       if (!validPdfName(name)) { res.writeHead(404); return res.end(); }
-      await printPdf(name);
+      await printPdf(name, 'print');
       res.writeHead(303, { Location: '/' }); return res.end();
     }
     res.writeHead(404); res.end();

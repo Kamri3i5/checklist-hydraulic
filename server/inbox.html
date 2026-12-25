@@ -49,6 +49,8 @@
   .pr .err { color: var(--red); font-size: 12px; margin-bottom: 6px; max-width: 220px; margin-left: auto; }
   .pr .saved { margin: -2px 0 6px; max-width: 240px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pr .saved a { margin-left: 0; }
+  .pr-btns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .pr .err + .pr-btns, .pr .saved + .pr-btns, .pr .done + .pr-btns { margin-top: 2px; }
   .empty { text-align: center; color: var(--muted); padding: 50px 0; }
   .insp { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
   .icard { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; cursor: pointer; }
@@ -92,6 +94,7 @@
     .ava { width: 40px; height: 40px; font-size: 14px; }
     .badge, .pr { grid-column: 2; justify-self: start; text-align: left; }
     .pr .err { margin-left: 0; }
+    .pr-btns { justify-content: flex-start; }
     .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; } .stat b { font-size: 22px; }
   }
 </style>
@@ -102,7 +105,8 @@
     <h1 id="title">Входящие чек-листы<span class="sub" id="subtitle"></span></h1>
     <button class="btn" id="tab-btn">Инспекторы</button>
     <button class="btn" id="admin-btn" title="Правка и удаление — только с паролем администратора">Администратор</button>
-    <button class="btn primary" id="print-new">Печатать новые</button>
+    <button class="btn" id="save-new" title="Сохранить PDF всех ещё не сохранённых актов в папку printed">Сохранить новые</button>
+    <button class="btn primary" id="print-new" title="Напечатать все ещё не напечатанные акты">Печатать новые</button>
   </header>
 
   <div class="admin-bar" id="admin-bar"><span>Режим администратора: можно править и удалять карточки. Все изменения записываются в журнал.</span>
@@ -135,7 +139,7 @@
   try { adminKey = sessionStorage.getItem('adminKey') || ''; } catch (e) { /* */ }
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(function () { t.classList.remove('show'); }, 2500); }
+  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('show'); }, Math.max(2500, String(m).length * 60)); }
   var APP = { electric: 'Электр', hydraulic: 'Гидравлик' }, TYPE = { dastlabki: 'Первичный осмотр', davriy: 'Периодический осмотр' };
   var COLORS = ['#1e5aa8', '#0f766e', '#7c3aed', '#b45309', '#be185d', '#2563eb', '#15803d', '#9333ea'];
   function color(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return COLORS[h % COLORS.length]; }
@@ -177,10 +181,14 @@
     var who = r.inspector || 'Инспектор не указан', lift = [r.address, r.liftId || r.serial].filter(Boolean).join(' · ') || r.title;
     var meta = [APP[r.app] || '', TYPE[r.type] || r.typeName || '', fmtTime(r.receivedAt)].filter(Boolean).join(' · ');
     if (r.sends > 1) meta += ' · отправлен ' + r.sends + ' раза';
-    var pr;
-    if (r.printedAt && r.savedAs) pr = '<div class="done">✓ Сохранено в папку</div><div class="meta saved"><a href="/printed/' + encodeURIComponent(r.savedAs) + '" target="_blank">' + esc(r.savedAs) + '</a></div><button class="btn small" data-print="' + esc(r.id) + '">' + (data.toFolder ? 'Сохранить ещё раз' : 'Печатать') + '</button>';
-    else if (r.printedAt) pr = '<div class="done">✓ Напечатано' + (r.printCount > 1 ? ' (' + r.printCount + ')' : '') + '</div><button class="btn small" data-print="' + esc(r.id) + '">Печатать ещё раз</button>';
-    else pr = (r.printError ? '<div class="err">' + esc(r.printError) + '</div>' : '') + '<button class="btn small primary" data-print="' + esc(r.id) + '">' + (data.toFolder ? 'Сохранить PDF' : 'Печать') + '</button>';
+    var pr = '';
+    if (r.printedAt) pr += '<div class="done">✓ Напечатано' + (r.printCount > 1 ? ' (' + r.printCount + ')' : '') + '</div>';
+    if (r.savedAt) pr += '<div class="done">✓ Сохранено' + (r.saveCount > 1 ? ' (' + r.saveCount + ')' : '') + '</div>' +
+      (r.savedAs ? '<div class="meta saved"><a href="/printed/' + encodeURIComponent(r.savedAs) + '" target="_blank" title="' + esc(r.savedAs) + '">' + esc(r.savedAs) + '</a></div>' : '');
+    if (r.printError) pr += '<div class="err">' + esc(r.printError) + '</div>';
+    if (r.saveError) pr += '<div class="err">' + esc(r.saveError) + '</div>';
+    pr += '<div class="pr-btns"><button class="btn small" data-save="' + esc(r.id) + '">' + (r.savedAt ? 'Сохранить ещё раз' : 'Сохранить') + '</button>' +
+      '<button class="btn small' + (r.printedAt ? '' : ' primary') + '" data-print="' + esc(r.id) + '">' + (r.printedAt ? 'Печатать ещё раз' : 'Печать') + '</button></div>';
     return '<div class="card' + (r.printedAt ? '' : ' new') + '">' +
       '<div class="ava" style="background:' + color(who) + '">' + esc(initials(who)) + '</div>' +
       '<div><div class="who">' + esc(who) + '</div><div class="lift">' + esc(lift) + '</div>' +
@@ -221,9 +229,8 @@
     renderStats();
     $('tab-btn').textContent = tab === 'insp' ? '← Входящие' : 'Инспекторы';
     $('title').firstChild.nodeValue = tab === 'insp' ? 'Инспекторы' : 'Входящие чек-листы';
-    $('subtitle').textContent = (data.toFolder ? 'Принтер «' + data.printer + '»: копии сохраняются в папку ' + data.printedDir
-      : (data.printer ? 'Принтер: ' + data.printer : 'Принтер по умолчанию')) + ' · ' + (data.autoPrint ? 'автопечать включена' : 'автопечать выключена');
-    $('print-new').textContent = data.toFolder ? 'Сохранить новые' : 'Печатать новые';
+    $('subtitle').textContent = (data.printerReady ? 'Принтер: ' + (data.printer || 'по умолчанию') : 'Принтер не подключён (печать недоступна)') +
+      ' · сохранённые PDF: ' + data.printedDir + ' · ' + (data.autoPrint ? 'автопечать включена' : 'автопечать выключена');
     if (tab === 'insp') renderInspectors(); else renderInbox();
     $('foot').textContent = 'Обновлено ' + new Date().toLocaleTimeString('ru-RU') + ' · обновляется само';
   }
@@ -303,11 +310,12 @@
       .catch(function () { $('foot').textContent = 'Нет связи с сервером, пробую снова…'; });
   }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-print]');
+    var b = e.target.closest('[data-print]') || e.target.closest('[data-save]');
     if (b) {
-      b.disabled = true; b.textContent = 'Печатаю…';
-      fetch('/api/print/' + encodeURIComponent(b.getAttribute('data-print')), { method: 'POST' }).then(function (r) { return r.json(); })
-        .then(function (j) { toast(j.ok ? (data.toFolder ? 'Сохранено в папку' : 'Отправлено на принтер') : (j.error || 'Не получилось напечатать')); load(); })
+      var save = b.hasAttribute('data-save'), id = b.getAttribute(save ? 'data-save' : 'data-print');
+      b.disabled = true; b.textContent = save ? 'Сохраняю…' : 'Печатаю…';
+      fetch('/api/' + (save ? 'save/' : 'print/') + encodeURIComponent(id), { method: 'POST' }).then(function (r) { return r.json(); })
+        .then(function (j) { toast(j.ok ? (save ? 'Сохранено в папку' : 'Отправлено на принтер') : (j.error || (save ? 'Не получилось сохранить' : 'Не получилось напечатать'))); load(); })
         .catch(function () { toast('Нет связи с сервером'); load(); });
       return;
     }
@@ -333,12 +341,19 @@
     if (ic) { $('q').value = ic.getAttribute('data-who'); tab = 'inbox'; history.replaceState(null, '', '/'); render(); return; }
   });
   $('tab-btn').addEventListener('click', function () { tab = tab === 'insp' ? 'inbox' : 'insp'; history.replaceState(null, '', tab === 'insp' ? '/inspectors' : '/'); render(); });
-  $('print-new').addEventListener('click', function () {
-    var b = this; b.disabled = true;
-    fetch('/api/print-new', { method: 'POST' }).then(function (r) { return r.json(); })
-      .then(function (j) { toast(j.count ? (data.toFolder ? 'Сохранено: ' : 'На печать: ') + j.count : 'Новых нет, всё уже готово'); })
-      .catch(function () { toast('Нет связи с сервером'); }).then(function () { b.disabled = false; load(); });
-  });
+  function bulk(btn, save) {
+    btn.disabled = true;
+    fetch(save ? '/api/save-new' : '/api/print-new', { method: 'POST' }).then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) return toast(j.error);
+        var msg = j.count ? (save ? 'Сохранено: ' : 'На печать: ') + j.count : (j.failed ? '' : (save ? 'Новых нет, всё уже сохранено' : 'Новых нет, всё уже напечатано'));
+        if (j.failed) msg += (msg ? ' · ' : '') + 'не получилось: ' + j.failed;
+        toast(msg);
+      })
+      .catch(function () { toast('Нет связи с сервером'); }).then(function () { btn.disabled = false; load(); });
+  }
+  $('print-new').addEventListener('click', function () { bulk(this, false); });
+  $('save-new').addEventListener('click', function () { bulk(this, true); });
   ['q', 'f-app', 'f-type', 'f-period'].forEach(function (id) { $(id).addEventListener('input', render); });
   load().then(function () {
     if (adminKey) api('GET', '/api/admin/check').then(function (j) { if (j.ok) setAdmin(true); else { adminKey = ''; } });

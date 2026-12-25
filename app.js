@@ -1768,6 +1768,43 @@
   loadUiPrefs();
   applyUiPrefs();
 
+  // ===================== AUTO UPDATE =====================
+  // An app added to the Home Screen is usually resumed, not reloaded, so a new version on GitHub would not show.
+  // When the app comes back to the screen (and at most once a minute), ask the server whether the main files
+  // changed (ETag / Last-Modified); if so, save everything and reload. Unsent PDFs stay in the outbox (IndexedDB).
+  var UPDATE_FILES = ['index.html', 'app.js', 'data.js', 'style.css'];
+  var loadedVersion = null, lastUpdateCheck = 0;
+  function fileVersions() {
+    return Promise.all(UPDATE_FILES.map(function (f) {
+      return fetch(f, { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+        return r.ok ? (r.headers.get('ETag') || r.headers.get('Last-Modified') || '') : '';
+      }, function () { return null; });
+    })).then(function (v) { return v.indexOf(null) !== -1 ? null : v.join('|'); });
+  }
+  function busy() {
+    return !!document.querySelector('.modal-overlay.active') || flushing || Object.keys(inFlight).length > 0;
+  }
+  function checkForUpdate() {
+    if (navigator.onLine === false || Date.now() - lastUpdateCheck < 60000) return;
+    lastUpdateCheck = Date.now();
+    fileVersions().then(function (v) {
+      if (!v) return;
+      if (loadedVersion === null) { loadedVersion = v; return; }
+      if (v === loadedVersion || busy()) return;
+      saveState();
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        navigator.serviceWorker.getRegistration().then(function (reg) { return reg && reg.update(); }).catch(function () {}).then(function () { location.reload(); });
+      } else location.reload();
+    });
+  }
+  function setupAutoUpdate() {
+    if (!window.fetch || location.protocol === 'file:') return;
+    lastUpdateCheck = 0; checkForUpdate();
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkForUpdate(); });
+    window.addEventListener('focus', checkForUpdate);
+    window.addEventListener('online', function () { lastUpdateCheck = 0; checkForUpdate(); });
+  }
+
   // ===================== INIT =====================
   function init() {
     loadState();
@@ -1785,6 +1822,7 @@
     setupUiControl();
     setupCompactHeader();
     setupOutbox();
+    setupAutoUpdate();
     if (state.scrollPosition) setTimeout(function () { window.scrollTo(0, state.scrollPosition); }, 0);
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveState(); });
     window.addEventListener('beforeunload', saveState);

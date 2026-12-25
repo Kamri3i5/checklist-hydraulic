@@ -1550,3 +1550,16 @@ html.header-free #app-header { position: absolute; }
 .send-setup-result.err { color: #b91c1c; }
 .save-hint { font-size: 0.8rem; color: var(--gray-500); margin-top: 0.3rem; }
 #save-inspector-input.invalid { border-color: var(--danger, #dc2626) !important; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15); }
+
+/* ===== Photos for non-compliant items ===== */
+.btn-photo { position: relative; color: var(--gray-500); }
+.btn-photo.has-photo { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+.btn-photo .photo-count { position: absolute; top: -0.45rem; right: -0.45rem; min-width: 1.15rem; height: 1.15rem; padding: 0 0.25rem; border-radius: 999px; background: var(--primary); color: #fff; font-size: 0.7rem; font-weight: 700; line-height: 1.15rem; text-align: center; }
+.photo-item { font-size: 0.85rem; color: var(--gray-600, #4b5563); margin-bottom: 0.75rem; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0.6rem; }
+.photo-thumb { position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius); overflow: hidden; background: var(--gray-100); }
+.photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-del { position: absolute; top: 0.3rem; right: 0.3rem; width: 2rem; height: 2rem; min-height: 0 !important; border-radius: 50%; border: none; background: rgba(17, 24, 39, 0.7); color: #fff; font-size: 0.9rem; cursor: pointer; }
+.photo-empty { color: var(--gray-500); font-size: 0.9rem; padding: 1rem 0; }
+.photo-busy { margin-top: 0.75rem; color: var(--primary); font-size: 0.9rem; }
+.photo-add { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.9rem; padding: 0.5rem 1.1rem; border-radius: var(--radius); cursor: pointer; font-weight: 600; }

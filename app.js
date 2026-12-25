@@ -97,6 +97,13 @@
     badAddress: 'Манзил https:// билан бошланиши керак',
     createdAt: 'Яратилди',
     inspectorRequired: 'Инспектор (Ф.И.Ш.)',
+    photos: 'Расмлар',
+    takePhoto: 'Расмга олиш',
+    noPhotos: 'Ҳали расм йўқ. Камчиликни расмга олинг — расм далолатномага қўшилади.',
+    photoError: 'Расмни сақлаб бўлмади',
+    photosPdf: 'Расмлар',
+    otherPhotos: 'Бошқа бандлар бўйича расмлар',
+    photosSkipped: 'Ҳажм катта бўлгани учун баъзи расмлар қўшилмади:',
     inspectorHint: 'Планшет исмингизни эслаб қолади. Ҳар бир далолатнома шу ном билан офисга боради.',
     summaryBox: 'Натижа',
     ncList: 'Мос келмайдиган бандлар',
@@ -195,6 +202,13 @@
     badAddress: 'Адрес должен начинаться с https://',
     createdAt: 'Создано',
     inspectorRequired: 'Инспектор (ФИО)',
+    photos: 'Фото',
+    takePhoto: 'Сделать фото',
+    noPhotos: 'Фото пока нет. Сфотографируйте дефект — снимок попадёт в акт.',
+    photoError: 'Не удалось сохранить фото',
+    photosPdf: 'Фото',
+    otherPhotos: 'Фото к другим пунктам',
+    photosSkipped: 'Из-за большого размера не вошло фото:',
     inspectorHint: 'Планшет запомнит имя. Каждый акт уходит в офис с этим именем.',
     summaryBox: 'Итог',
     ncList: 'Несоответствующие пункты',
@@ -461,6 +475,7 @@
         '<button class="status-btn btn-na' + (status === 'na' ? ' active' : '') + '" data-status-btn="' + key + '" data-val="na" title="' + t('na') + '">—</button>';
     }
     html += '<button class="btn-comment' + (comment ? ' has-comment' : '') + '" data-comment-toggle="' + key + '" title="' + t('comment') + '">&#9998;</button>' +
+      photoButtonHtml(key, status) +
       '<button class="btn-details' + (detVis ? ' on' : '') + '" data-details-toggle="' + key + '" title="' + t('details') + '">i</button>';
     html += '</div></div>';
 
@@ -745,6 +760,13 @@
         '<input type="text" id="save-name-input" placeholder="' + t('enterName') + '"></div></div>' +
         '<div class="modal-footer"><button data-close-modal="save-modal">' + t('cancel') + '</button>' +
         '<button id="save-confirm-btn" class="btn-primary">' + t('ok') + '</button></div></div></div>' +
+      '<div class="modal-overlay" id="photo-modal"><div class="modal" style="max-width:560px">' +
+        '<div class="modal-header"><h2>' + t('photos') + '</h2><button class="modal-close" data-close-modal="photo-modal">&#10005;</button></div>' +
+        '<div class="modal-body"><div class="photo-item" id="photo-item"></div><div class="photo-grid" id="photo-grid"></div>' +
+        '<div class="photo-busy" id="photo-busy" style="display:none">' + t('pdfPreparing').replace('PDF', '') + '</div></div>' +
+        '<div class="modal-footer"><button data-close-modal="photo-modal">' + t('close') + '</button>' +
+        '<label class="btn-primary photo-add" id="photo-add">' + CAM_SVG + ' ' + t('takePhoto') +
+        '<input type="file" id="photo-input" accept="image/*" capture="environment" multiple hidden></label></div></div></div>' +
       '<div class="modal-overlay" id="send-modal"><div class="modal" style="max-width:480px">' +
         '<div class="modal-header"><h2>' + t('sendTitle') + '</h2><button class="modal-close" data-close-modal="send-modal">&#10005;</button></div>' +
         '<div class="modal-body"><div class="send-entry" id="send-entry-name"></div>' +
@@ -895,6 +917,9 @@
         return;
       }
 
+      var phBtn = target.closest('[data-photo-btn]');
+      if (phBtn) { openPhotoModal(phBtn.getAttribute('data-photo-btn')); return; }
+
       var detBtn = target.closest('[data-details-toggle]');
       if (detBtn) {
         var dk = detBtn.getAttribute('data-details-toggle');
@@ -974,7 +999,8 @@
         return;
       }
       if (target.closest('#btn-exit-readonly')) {
-        state.readonlyMode = false; loadState(); setActiveChecklist(state.activeChecklist); render();
+        state.readonlyMode = false; loadState(); setActiveChecklist(state.activeChecklist); photoMap = {}; render();
+        loadPhotoMap('current').then(function () { if (!state.readonlyMode) render(); });
         return;
       }
     });
@@ -1011,6 +1037,8 @@
         return;
       }
       if (target.closest('#send-office-btn')) { sendFromModal(sendCtx); return; }
+      var pDel = target.closest('[data-photo-del]');
+      if (pDel && photoModalKey && !state.readonlyMode) { removePhoto(photoModalKey, parseInt(pDel.getAttribute('data-photo-del'), 10)); return; }
       if (target.closest('#send-setup-toggle')) { toggleSendSetup(); return; }
       if (target.closest('#send-setup-save')) { checkSendSetup(); return; }
       if (target.closest('#send-share-btn')) { shareFromModal(sendCtx); return; }
@@ -1026,6 +1054,13 @@
       if (delBtn) {
         var idx = parseInt(delBtn.getAttribute('data-delete-history'), 10);
         showConfirm(t('confirmDelete'), function () { deleteHistoryEntry(idx); });
+      }
+    });
+
+    modals.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'photo-input' && photoModalKey && !state.readonlyMode) {
+        var files = e.target.files;
+        addPhotos(photoModalKey, files).then(function () { e.target.value = ''; });
       }
     });
 
@@ -1086,9 +1121,10 @@
     var keys = {};
     getAllItems().forEach(function (it) { keys[it.key] = 1; });
     function pick(obj) { var o = {}; Object.keys(obj).forEach(function (k) { if (keys[k] && obj[k]) o[k] = obj[k]; }); return o; }
-    var history = getHistory();
+    var history = getHistory(), hid = Date.now();
+    copyPhotos('current', 'h:' + hid, keys);
     history.unshift({
-      id: Date.now(),
+      id: hid,
       name: name,
       checklist: state.activeChecklist,
       date: new Date().toISOString().split('T')[0],
@@ -1122,12 +1158,15 @@
     state.collapsedSubsections = {};
     setActiveChecklist(entry.checklist || CHECKLISTS[0].id);
     document.getElementById('history-modal').classList.remove('active');
+    photoMap = {};
     render();
+    loadPhotoMap('h:' + entry.id).then(function () { if (state.readonlyMode) render(); });
     window.scrollTo(0, 0);
     showToast(t('loaded'));
   }
   function deleteHistoryEntry(idx) {
     var history = getHistory();
+    if (history[idx] && history[idx].id) deletePhotos('h:' + history[idx].id);
     history.splice(idx, 1);
     setHistory(history);
     renderHistoryList();
@@ -1160,6 +1199,7 @@
     state.commentVisible = {};
     state.detailsVisible = {};
     state.elevatorInfo = { inspectionDate: new Date().toISOString().split('T')[0], inspectorName: rememberedInspector() };
+    deletePhotos('current'); photoMap = {};
     state.collapsedSections = {};
     state.collapsedSubsections = {};
     state.filter = 'all';
@@ -1228,7 +1268,8 @@
   }
 
   // entry: { name, checklist, elevatorInfo, itemStatuses, itemComments } — a history entry or a snapshot.
-  function buildActDoc(entry) {
+  function buildActDoc(entry, photos) {
+    photos = photos || {};
     var cl = findChecklist(entry.checklist) || CHECKLISTS[0];
     var st = entry.itemStatuses || {}, cm = entry.itemComments || {}, info = entry.elevatorInfo || {};
     var content = [];
@@ -1301,6 +1342,7 @@
             { stack: [{ text: pdfText(L(it, 'text')), color: '#7f1d1d' },
               { text: stageLabel(sec.num) + ' / ' + ss.num + '. ' + pdfText(L(ss, 'title')), style: 'sub' }] },
             { text: pdfText(cm[it.key] || ''), bold: !!cm[it.key] }]);
+          if (photos[it.key]) fBody.push([{ colSpan: 5, stack: [{ text: t('photosPdf') + ' — ' + pdfText(it.num), fontSize: 7, color: '#666', margin: [0, 0, 0, 2] }, pdfPhotoRow(photos[it.key])] }, {}, {}, {}, {}]);
         });
       });
     });
@@ -1310,6 +1352,17 @@
       fBody.unshift([{ text: t('ncList') + ' (' + o.noncompliant + ')', style: 'h2', color: '#c81e1e', colSpan: 5, border: [false, false, false, true], margin: [-4, 0, 0, 0] }, {}, {}, {}, {}]);
       content.push({ table: { headerRows: 2, keepWithHeaderRows: 1, widths: [34, 42, 8, '*', 140], body: fBody, dontBreakRows: true }, layout: thinLayout(), margin: [0, 0, 0, 10] });
     }
+
+    // Photos attached to items that are not marked non-compliant
+    var other = [];
+    cl.data.forEach(function (sec) { sec.subsections.forEach(function (ss) { ss.items.forEach(function (it) {
+      if (photos[it.key] && st[it.key] !== 'noncompliant') other.push({ text: pdfText(it.num) + '  ' + pdfText(L(it, 'text')), photos: photos[it.key] });
+    }); }); });
+    if (other.length) {
+      content.push({ text: t('otherPhotos'), style: 'h2' });
+      other.forEach(function (o) { content.push({ text: o.text, fontSize: 8, margin: [0, 4, 0, 2] }); content.push(pdfPhotoRow(o.photos)); });
+    }
+    if (photos._skipped) content.push({ text: t('photosSkipped') + ' ' + photos._skipped, fontSize: 8, color: '#b45309', margin: [0, 6, 0, 0] });
 
     content.push({ text: t('printSign'), margin: [0, 24, 0, 0], preserveLeadingSpaces: true });
 
@@ -1346,9 +1399,10 @@
       paddingTop: function () { return 2.5; }, paddingBottom: function () { return 2.5; } };
   }
   function makePdfBlob(entry) {
-    return loadPdfLib().then(function (pdfMake) {
+    return Promise.all([loadPdfLib(), photosForPdf(entry).catch(function () { return {}; })]).then(function (r) {
+      var pdfMake = r[0], photos = r[1];
       return new Promise(function (res, rej) {
-        try { pdfMake.createPdf(buildActDoc(entry)).getBlob(function (b) { res(b); }); } catch (e) { rej(e); }
+        try { pdfMake.createPdf(buildActDoc(entry, photos)).getBlob(function (b) { res(b); }); } catch (e) { rej(e); }
       });
     });
   }
@@ -1768,6 +1822,165 @@
   loadUiPrefs();
   applyUiPrefs();
 
+  // ===================== PHOTOS (for non-compliant items) =====================
+  // Photos live in IndexedDB (not localStorage): owner "current" = the inspection being filled in,
+  // owner "h:<history id>" = a saved inspection. Each photo is a JPEG (max 1280 px) kept as an ArrayBuffer.
+  var PHOTO_DB = CFG.storagePrefix + '_photos', PHOTO_MAX = 1280, PHOTO_Q = 0.72;
+  var photoDbP = null, photoChain = Promise.resolve(), photoOwner = 'current', photoMap = {};
+  var CAM_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>';
+  function photoDb() {
+    if (photoDbP) return photoDbP;
+    photoDbP = new Promise(function (res, rej) {
+      if (!window.indexedDB) { rej(new Error('no idb')); return; }
+      var rq = indexedDB.open(PHOTO_DB, 1);
+      rq.onupgradeneeded = function () {
+        var st = rq.result.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+        st.createIndex('owner', 'owner');
+      };
+      rq.onsuccess = function () { res(rq.result); };
+      rq.onerror = function () { rej(rq.error); };
+    }).catch(function (e) { photoDbP = null; throw e; });
+    return photoDbP;
+  }
+  function photoTx(mode, fn) {
+    return photoDb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction('photos', mode), out;
+        var r = fn(tx.objectStore('photos')); if (r) r.onsuccess = function () { out = r.result; };
+        tx.oncomplete = function () { res(out); };
+        tx.onerror = tx.onabort = function () { rej(tx.error); };
+      });
+    });
+  }
+  function photosOf(owner) {
+    return photoTx('readonly', function (s) { return s.index('owner').getAll(owner); }).then(function (a) { return a || []; }, function () { return []; });
+  }
+  // Queue every change, so a copy always finishes before a delete of the same photos.
+  function photoQueue(fn) { photoChain = photoChain.then(fn).catch(function () {}); return photoChain; }
+  function loadPhotoMap(owner) {
+    photoOwner = owner;
+    return photoChain.then(function () { return photosOf(owner); }).then(function (list) {
+      if (photoOwner !== owner) return;
+      photoMap = {};
+      list.forEach(function (p) { (photoMap[p.itemKey] = photoMap[p.itemKey] || []).push(p); });
+    });
+  }
+  function photoCount(key) { return (photoMap[key] || []).length; }
+  function copyPhotos(from, to, keys) {
+    return photoQueue(function () {
+      return photosOf(from).then(function (list) {
+        list = list.filter(function (p) { return !keys || keys[p.itemKey]; });
+        if (!list.length) return;
+        return photoTx('readwrite', function (s) {
+          list.forEach(function (p) { s.add({ owner: to, itemKey: p.itemKey, data: p.data, w: p.w, h: p.h, createdAt: p.createdAt }); });
+        });
+      });
+    });
+  }
+  function deletePhotos(owner, keys) {
+    return photoQueue(function () {
+      return photosOf(owner).then(function (list) {
+        list = list.filter(function (p) { return !keys || keys[p.itemKey]; });
+        if (!list.length) return;
+        return photoTx('readwrite', function (s) { list.forEach(function (p) { s.delete(p.id); }); });
+      });
+    });
+  }
+  // Shrink a camera photo to max 1280 px JPEG. Drawing an <img> applies the EXIF rotation in current Safari/Chrome.
+  function shrinkPhoto(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, PHOTO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+        var w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) {
+          if (!b) return rej(new Error('jpeg'));
+          blobToBuffer(b).then(function (data) { res({ data: data, w: w, h: h }); }, rej);
+        }, 'image/jpeg', PHOTO_Q);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('image')); };
+      img.src = url;
+    });
+  }
+  function addPhotos(itemKey, files) {
+    var list = [].slice.call(files || []);
+    if (!list.length) return Promise.resolve();
+    setPhotoBusy(true);
+    var chain = Promise.resolve(), added = 0;
+    list.forEach(function (f) {
+      chain = chain.then(function () { return shrinkPhoto(f); }).then(function (p) {
+        return photoQueue(function () {
+          return photoTx('readwrite', function (s) { return s.add({ owner: 'current', itemKey: itemKey, data: p.data, w: p.w, h: p.h, createdAt: new Date().toISOString() }); });
+        }).then(function () { added++; });
+      }, function () { /* skip a file that is not an image */ });
+    });
+    return chain.then(function () { return loadPhotoMap('current'); }).then(function () {
+      setPhotoBusy(false);
+      if (!added) showToast(t('photoError'));
+      refreshPhotoUi(itemKey);
+    });
+  }
+  function removePhoto(itemKey, id) {
+    return photoQueue(function () { return photoTx('readwrite', function (s) { s.delete(id); }); })
+      .then(function () { return loadPhotoMap('current'); }).then(function () { refreshPhotoUi(itemKey); });
+  }
+  function photoButtonHtml(key, status) {
+    var n = photoCount(key);
+    if (status !== 'noncompliant' && !n) return '';
+    if (state.readonlyMode && !n) return '';
+    return '<button class="btn-comment btn-photo' + (n ? ' has-photo' : '') + '" data-photo-btn="' + key + '" title="' + t('photos') + '">' +
+      CAM_SVG + (n ? '<span class="photo-count">' + n + '</span>' : '') + '</button>';
+  }
+  // Photo window for one item: thumbnails, delete, "take a photo".
+  var photoModalKey = null, thumbUrls = [];
+  function setPhotoBusy(b) { var el = document.getElementById('photo-busy'); if (el) el.style.display = b ? '' : 'none'; }
+  function openPhotoModal(key) {
+    photoModalKey = key;
+    document.getElementById('photo-modal').classList.add('active');
+    renderPhotoModal();
+  }
+  function renderPhotoModal() {
+    var key = photoModalKey; if (!key) return;
+    thumbUrls.forEach(function (u) { URL.revokeObjectURL(u); }); thumbUrls = [];
+    var item = null; getAllItems().forEach(function (it) { if (it.key === key) item = it; });
+    document.getElementById('photo-item').textContent = item ? item.num + '  ' + L(item, 'text') : '';
+    var list = photoMap[key] || [], ro = state.readonlyMode;
+    document.getElementById('photo-grid').innerHTML = list.length ? list.map(function (p) {
+      var u = URL.createObjectURL(new Blob([p.data], { type: 'image/jpeg' })); thumbUrls.push(u);
+      return '<div class="photo-thumb"><a href="' + u + '" target="_blank" rel="noopener"><img src="' + u + '" alt=""></a>' +
+        (ro ? '' : '<button type="button" class="photo-del" data-photo-del="' + p.id + '" aria-label="' + t('delete') + '">&#10005;</button>') + '</div>';
+    }).join('') : '<div class="photo-empty">' + t('noPhotos') + '</div>';
+    document.getElementById('photo-add').style.display = ro ? 'none' : '';
+  }
+  function refreshPhotoUi(key) {
+    var sub = findSubByItem(key); if (sub) rerenderSub(sub);
+    if (photoModalKey === key && document.getElementById('photo-modal').classList.contains('active')) renderPhotoModal();
+  }
+  // Photos for the PDF act, grouped by item key, as data URLs.
+  function photosForPdf(entry) {
+    var owner = entry.id ? 'h:' + entry.id : 'current';
+    return photoChain.then(function () { return photosOf(owner); }).then(function (list) {
+      var out = {}, total = 0, LIMIT = 14 * 1024 * 1024;
+      list.forEach(function (p) {
+        if (total + p.data.byteLength > LIMIT) { out._skipped = (out._skipped || 0) + 1; return; }
+        total += p.data.byteLength;
+        var bin = '', bytes = new Uint8Array(p.data);
+        for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        (out[p.itemKey] = out[p.itemKey] || []).push({ src: 'data:image/jpeg;base64,' + btoa(bin), w: p.w, h: p.h });
+      });
+      return out;
+    });
+  }
+  function pdfPhotoRow(photos) {
+    var cells = photos.map(function (p) { return { image: p.src, fit: [160, 120], margin: [0, 2, 4, 2] }; });
+    var rows = [];
+    for (var i = 0; i < cells.length; i += 3) rows.push({ columns: cells.slice(i, i + 3).concat([{ text: '', width: '*' }]), columnGap: 6 });
+    return { stack: rows };
+  }
+
   // ===================== AUTO UPDATE =====================
   // An app added to the Home Screen is usually resumed, not reloaded, so a new version on GitHub would not show.
   // When the app comes back to the screen (and at most once a minute), ask the server whether the main files
@@ -1823,6 +2036,7 @@
     setupCompactHeader();
     setupOutbox();
     setupAutoUpdate();
+    loadPhotoMap('current').then(function () { if (Object.keys(photoMap).length) { var y = window.scrollY; render(); window.scrollTo(0, y); } });
     if (state.scrollPosition) setTimeout(function () { window.scrollTo(0, state.scrollPosition); }, 0);
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveState(); });
     window.addEventListener('beforeunload', saveState);

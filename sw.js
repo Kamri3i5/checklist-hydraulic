@@ -1,5 +1,5 @@
 // Bump CACHE when files change (optional: the app also checks for new files by itself, see app.js "AUTO UPDATE").
-const CACHE = "checklist-v2-7";
+const CACHE = "checklist-v2-8";
 const FILES = ["./", "./index.html", "./app.js", "./data.js", "./style.css", "./manifest.json", "./icon-192.png", "./icon-512.png", "./config.js", "./vendor/pdfmake.min.js", "./vendor/vfs_fonts.js"];
 self.addEventListener("install", e => {
   // cache: "reload" — take fresh copies from the server, not from the browser's HTTP cache

@@ -22,6 +22,8 @@ try { cfg = JSON.parse(fs.readFileSync(CFG_PATH, 'utf8')); } catch (e) {
 }
 const PORT = Number(cfg.port) || 8787;
 const KEY = String(cfg.key || '');
+// Separate admin password: only with it can a card be edited or deleted in the inbox. Empty = no admin.
+const ADMIN_KEY = String(cfg.adminKey || '').length >= 8 ? String(cfg.adminKey) : '';
 const INBOX = path.resolve(__dirname, cfg.inboxDir || 'inbox');
 const AUTO_PRINT = cfg.autoPrint !== false;
 const PRINTER = String(cfg.printer || '');           // empty = default printer
@@ -82,13 +84,15 @@ function safeEq(a, b) {
 // Brake against password guessing, per client address: after 20 wrong keys in 10 minutes that address
 // is refused for 10 minutes. Behind Tailscale Funnel the real address comes in X-Forwarded-For
 // (the server listens on 127.0.0.1 only, so that header can only come from the local proxy).
-const guards = new Map();
+const guards = new Map(), adminGuards = new Map();
 function clientId(req) { return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(); }
-function keyOk(k, req) {
+function keyOk(k, req) { return checkKey(k, req, KEY, guards); }
+function adminOk(req) { return ADMIN_KEY ? checkKey(req.headers['x-admin-key'], req, ADMIN_KEY, adminGuards) : false; }
+function checkKey(k, req, secret, guards) {
   const now = Date.now(), id = clientId(req);
   let g = guards.get(id);
   if (g && now < g.lockedUntil) return null;
-  if (k && safeEq(k, KEY)) return true;
+  if (k && safeEq(k, secret)) return true;
   if (!g) { g = { bad: [], lockedUntil: 0 }; guards.set(id, g); }
   g.bad = g.bad.filter(t => now - t < 600000); g.bad.push(now);
   if (g.bad.length >= 20) { g.lockedUntil = now + 600000; g.bad = []; log('Слишком много неверных паролей с ' + id + ', закрыто на 10 минут'); }
@@ -160,6 +164,17 @@ function findByUid(uid) {
   return null;
 }
 function validPdfName(name) { return /^[^\\/]+\.pdf$/i.test(name) && listPdfs().indexOf(name) !== -1; }
+// Original photos of an act: inbox/_photos/<act name without .pdf>/; deleted acts: inbox/_trash/
+const PHOTOS_ROOT = path.join(INBOX, '_photos'), TRASH = path.join(INBOX, '_trash');
+function photosDir(pdf) { return path.join(PHOTOS_ROOT, pdf.replace(/\.pdf$/i, '')); }
+function photoKind(buf) {
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return '.jpg';
+  if (buf.slice(0, 4).toString('hex') === '89504e47') return '.png';
+  if (buf.slice(4, 8).toString('latin1') === 'ftyp') return /heic|heix|mif1|msf1/.test(buf.slice(8, 12).toString('latin1')) ? '.heic' : null;
+  if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') return '.webp';
+  return null;
+}
+function readJsonBody(req) { return readBody(req).then(b => { try { return JSON.parse(b.toString('utf8') || '{}'); } catch (e) { return {}; } }); }
 
 // ---------- printing ----------
 function sumatraPath() {
@@ -215,8 +230,10 @@ function friendlyPrintError(err) {
 let printChain = Promise.resolve();
 function printPdf(name) {
   printChain = printChain.then(() => targetPrinter()).then(printer => new Promise(resolve => {
-    const file = path.join(INBOX, name), meta = readMeta(name);
+    const file = path.join(INBOX, name);
     function done(ok, extra) {
+      if (!fs.existsSync(file)) return resolve(); // deleted meanwhile
+      const meta = readMeta(name); // read again: photos may have arrived while printing
       if (ok) { meta.printedAt = new Date().toISOString(); meta.printCount = (meta.printCount || 0) + 1; delete meta.printError; }
       Object.assign(meta, extra || {}); writeMeta(name, meta); resolve();
     }
@@ -259,7 +276,8 @@ function parseMeta(str) {
     noncompliant: num(m.noncompliant), na: num(m.na), unchecked: num(m.unchecked) };
 }
 function recordOf(name) {
-  const m = readMeta(name), info = m.info || {}, cap = String(m.caption || '');
+  const m = readMeta(name), cap = String(m.caption || '');
+  const info = Object.assign({}, m.info || {}, m.override || {});
   const lines = cap.split('\n').map(x => x.trim()).filter(Boolean);
   const insp = /^(Инспектор|Inspector)[^:]*:\s*(.+)$/im.exec(cap);
   const typeName = info.typeName || (lines[0] && lines[0].indexOf(' — ') !== -1 ? lines[0].split(' — ').pop() : '');
@@ -273,7 +291,9 @@ function recordOf(name) {
     date: info.date || '', total: info.total || (nums.length >= 5 ? +nums[4] : 0), compliant: info.compliant || (nums[0] ? +nums[0] : 0),
     noncompliant: m.info ? info.noncompliant : (nums[1] ? +nums[1] : 0), unchecked: m.info ? info.unchecked : null,
     title: m.title || name, printedAt: m.printedAt || '', printError: m.printError || '', printCount: m.printCount || (m.printedAt ? 1 : 0),
-    sends: m.sends || 1, entryId: info.entryId || '', savedAs: m.savedAs || '', printer: m.printer || ''
+    sends: m.sends || 1, entryId: (m.info || {}).entryId || '', savedAs: m.savedAs || '', printer: m.printer || '',
+    photos: (m.photos || []).map(ph => ({ file: ph.file, itemNum: ph.itemNum, itemText: ph.itemText, takenAt: ph.takenAt, receivedAt: ph.receivedAt, size: ph.size, sha256: ph.sha256 })),
+    edits: m.edits || [], edited: !!(m.edits && m.edits.length)
   };
 }
 // Same act sent twice (re-send from history, lost answer, older copies): shown once, newest file wins.
@@ -282,7 +302,12 @@ function listRecords() {
   for (const f of listPdfs()) {
     const r = recordOf(f);
     const key = r.entryId ? r.app + ':' + r.entryId : r.app + ':' + r.title + ':' + r.inspector + ':' + r.address + ':' + r.compliant + ':' + r.noncompliant;
-    if (seen[key]) { seen[key].sends += r.sends; seen[key].dupes.push(f); if (r.printedAt && !seen[key].printedAt) seen[key].printedAt = r.printedAt; continue; }
+    if (seen[key]) {
+      seen[key].sends += r.sends; seen[key].dupes.push(f); if (r.printedAt && !seen[key].printedAt) seen[key].printedAt = r.printedAt;
+      r.photos.forEach(ph => { ph.act = f; seen[key].photos.push(ph); });
+      continue;
+    }
+    r.photos.forEach(ph => { ph.act = f; });
     r.dupes = []; seen[key] = r; out.push(r);
   }
   return out;
@@ -353,6 +378,35 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, id: name });
     }
 
+    // Original photo (evidence) for an act already received: sent by the tablet right after the PDF.
+    if (req.method === 'POST' && p === '/upload-photo') {
+      const ok = keyOk(req.headers['x-office-key'], req);
+      if (ok === null) return json(res, 429, { ok: false, error: 'locked' });
+      if (!ok) return json(res, 401, { ok: false, error: 'auth' });
+      if (Number(req.headers['content-length']) > MAX_BYTES) return json(res, 413, { ok: false, error: 'too large' });
+      const parts = parseMultipart(await readBody(req), req.headers['content-type']);
+      if (!parts || !parts.file) return json(res, 400, { ok: false, error: 'no file' });
+      const img = parts.file.value, ext = photoKind(img);
+      if (!ext) return json(res, 400, { ok: false, error: 'not an image' });
+      const app = field(parts, 'app', 20).replace(/[^a-z]/gi, ''), puid = field(parts, 'uid', 80);
+      const act = findByUid(field(parts, 'parentUid', 80)) || findByEntry(app, field(parts, 'entryId', 40));
+      if (!act) return json(res, 409, { ok: false, error: 'act not received yet' });
+      const meta = readMeta(act); meta.photos = meta.photos || [];
+      if (puid && meta.photos.some(x => x.uid === puid)) return json(res, 200, { ok: true, duplicate: true });
+      const dir = photosDir(act); fs.mkdirSync(dir, { recursive: true });
+      const num = cleanName(field(parts, 'itemNum', 30)).replace(/\s+/g, '') || 'photo';
+      let fname = num + '_' + (meta.photos.length + 1) + ext;
+      for (let i = 2; fs.existsSync(path.join(dir, fname)); i++) fname = num + '_' + (meta.photos.length + i) + ext;
+      fs.writeFileSync(path.join(dir, fname), img);
+      const takenAt = field(parts, 'takenAt', 40);
+      meta.photos.push({ uid: puid, file: fname, itemKey: field(parts, 'itemKey', 80), itemNum: field(parts, 'itemNum', 30),
+        itemText: field(parts, 'itemText', 300), takenAt: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(takenAt) ? takenAt : '',
+        receivedAt: new Date().toISOString(), size: img.length, sha256: crypto.createHash('sha256').update(img).digest('hex') });
+      writeMeta(act, meta);
+      log('Фото к акту:', act, '—', fname, '(' + Math.round(img.length / 1024) + ' КБ)');
+      return json(res, 200, { ok: true });
+    }
+
     // Tablet apps (public, no secrets in them): /electric/, /hydraulic/
     if ((req.method === 'GET' || req.method === 'HEAD') && serveApp(req, res, p)) return;
 
@@ -372,7 +426,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const printer = await targetPrinter();
       return res.end(JSON.stringify({ ok: true, now: new Date().toISOString(), autoPrint: AUTO_PRINT, printer: printer || '',
-        toFolder: !!(printer && VIRTUAL_PRINTER.test(printer)), printedDir: PRINTED_DIR,
+        toFolder: !!(printer && VIRTUAL_PRINTER.test(printer)), printedDir: PRINTED_DIR, adminEnabled: !!ADMIN_KEY,
         apps: Object.keys(APPS), records: listRecords().slice(0, 1000) }));
     }
     if (req.method === 'GET' && p.indexOf('/printed/') === 0) {
@@ -389,6 +443,80 @@ const server = http.createServer(async (req, res) => {
       const m = readMeta(name);
       return json(res, 200, { ok: !m.printError, error: m.printError || undefined });
     }
+    if (req.method === 'GET' && p.indexOf('/photos/') === 0) {
+      const rel = p.slice(8).split('/');
+      if (rel.length !== 2 || !validPdfName(rel[0] + '.pdf') || !/^[^\\/]+\.(jpg|png|heic|webp)$/i.test(rel[1])) { res.writeHead(404); return res.end(); }
+      const f = path.join(photosDir(rel[0] + '.pdf'), rel[1]);
+      if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+      const types = { '.jpg': 'image/jpeg', '.png': 'image/png', '.heic': 'image/heic', '.webp': 'image/webp' };
+      res.writeHead(200, { 'Content-Type': types[path.extname(f).toLowerCase()], 'Cache-Control': 'private, max-age=3600' });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    }
+
+    // ----- admin: edit / delete / restore, only with the separate admin password (X-Admin-Key) -----
+    if (p.indexOf('/api/admin/') === 0) {
+      if (!ADMIN_KEY) return json(res, 403, { ok: false, error: 'no admin password in config.json (adminKey)' });
+      const a = adminOk(req);
+      if (a === null) return json(res, 429, { ok: false, error: 'locked' });
+      if (!a) return json(res, 401, { ok: false, error: 'admin' });
+      const who = clientId(req);
+      if (req.method === 'GET' && p === '/api/admin/check') return json(res, 200, { ok: true });
+      if (req.method === 'POST' && p.indexOf('/api/admin/edit/') === 0) {
+        const name = p.slice(16);
+        if (!validPdfName(name)) return json(res, 404, { ok: false });
+        const body = await readJsonBody(req), meta = readMeta(name), cur = recordOf(name);
+        meta.override = meta.override || {}; meta.edits = meta.edits || [];
+        ['inspector', 'address', 'liftId'].forEach(k => {
+          if (typeof body[k] !== 'string') return;
+          const v = body[k].replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+          if (v === (cur[k] || '')) return;
+          meta.edits.push({ at: new Date().toISOString(), field: k, from: cur[k] || '', to: v, by: who });
+          meta.override[k] = v;
+        });
+        writeMeta(name, meta);
+        log('Изменено администратором:', name);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && p.indexOf('/api/admin/delete/') === 0) {
+        const name = p.slice(18);
+        if (!validPdfName(name)) return json(res, 404, { ok: false });
+        const r = listRecords().find(x => x.id === name || (x.dupes || []).indexOf(name) !== -1);
+        const all = r ? [r.id].concat(r.dupes || []) : [name];
+        fs.mkdirSync(TRASH, { recursive: true });
+        all.forEach(n => {
+          const m = readMeta(n); m.deletedAt = new Date().toISOString(); m.deletedBy = who; writeMeta(n, m);
+          fs.renameSync(path.join(INBOX, n), path.join(TRASH, n));
+          fs.renameSync(metaPath(n), path.join(TRASH, path.basename(metaPath(n))));
+          if (fs.existsSync(photosDir(n))) { fs.mkdirSync(path.join(TRASH, '_photos'), { recursive: true }); fs.renameSync(photosDir(n), path.join(TRASH, '_photos', path.basename(photosDir(n)))); }
+        });
+        log('Удалено в корзину администратором:', all.join(', '));
+        return json(res, 200, { ok: true, count: all.length });
+      }
+      if (req.method === 'GET' && p === '/api/admin/trash') {
+        let files = []; try { files = fs.readdirSync(TRASH).filter(f => /\.pdf$/i.test(f)).sort().reverse(); } catch (e) { /* empty */ }
+        return json(res, 200, { ok: true, records: files.map(f => {
+          let m = {}; try { m = JSON.parse(fs.readFileSync(path.join(TRASH, f.replace(/\.pdf$/i, '.json')), 'utf8')); } catch (e) { /* */ }
+          const info = Object.assign({}, m.info || {}, m.override || {});
+          return { id: f, inspector: info.inspector || '', address: info.address || '', liftId: info.liftId || '', title: m.title || f,
+            receivedAt: m.receivedAt || '', deletedAt: m.deletedAt || '', photos: (m.photos || []).length };
+        }) });
+      }
+      if (req.method === 'POST' && p.indexOf('/api/admin/restore/') === 0) {
+        const name = p.slice(19);
+        if (!/^[^\\/]+\.pdf$/i.test(name) || !fs.existsSync(path.join(TRASH, name))) return json(res, 404, { ok: false });
+        if (fs.existsSync(path.join(INBOX, name))) return json(res, 409, { ok: false, error: 'exists' });
+        fs.renameSync(path.join(TRASH, name), path.join(INBOX, name));
+        const jn = name.replace(/\.pdf$/i, '.json');
+        if (fs.existsSync(path.join(TRASH, jn))) fs.renameSync(path.join(TRASH, jn), path.join(INBOX, jn));
+        const pd = path.join(TRASH, '_photos', name.replace(/\.pdf$/i, ''));
+        if (fs.existsSync(pd)) { fs.mkdirSync(PHOTOS_ROOT, { recursive: true }); fs.renameSync(pd, photosDir(name)); }
+        const m = readMeta(name); delete m.deletedAt; delete m.deletedBy; (m.edits = m.edits || []).push({ at: new Date().toISOString(), field: 'restored', from: '', to: '', by: who }); writeMeta(name, m);
+        log('Восстановлено из корзины:', name);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { ok: false });
+    }
+
     if (req.method === 'POST' && p === '/api/print-new') {
       const todo = listRecords().filter(r => !r.printedAt).map(r => r.id);
       todo.forEach(n => printPdf(n));

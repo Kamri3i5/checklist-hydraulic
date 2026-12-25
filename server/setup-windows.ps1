@@ -64,7 +64,8 @@ if (Test-Path $cfgPath) { Write-Host "   config.json уже есть, не тр�
 else {
   do { $key = Read-Host "   Придумайте пароль для планшетов (не короче 8 символов)" } while ($key.Length -lt 8)
   $pr = Read-Host "   К этому компьютеру подключён принтер, печатать сразу? (y/n)"
-  $cfg = [ordered]@{ port = 8787; key = $key; inboxDir = "inbox"; autoPrint = ($pr -match '^(y|д|да|yes)'); printer = ""; sumatraPath = ""; allowedOrigins = @("https://kamri3i5.github.io") }
+  do { $adm = Read-Host "   Пароль администратора для правки и удаления во «Входящих» (8+ символов, другой)" } while ($adm.Length -lt 8 -or $adm -eq $key)
+  $cfg = [ordered]@{ port = 8787; key = $key; adminKey = $adm; inboxDir = "inbox"; autoPrint = ($pr -match '^(y|д|да|yes)'); printer = ""; sumatraPath = ""; allowedOrigins = @("https://kamri3i5.github.io") }
   $json = $cfg | ConvertTo-Json
   [IO.File]::WriteAllText($cfgPath, $json, (New-Object Text.UTF8Encoding $false))
   Write-Host "   записал config.json (пароль запомните, его вводят на iPad)"

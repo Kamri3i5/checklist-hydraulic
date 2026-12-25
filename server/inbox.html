@@ -61,6 +61,32 @@
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
+  .links { margin-top: 3px; font-size: 13px; }
+  .links a, .links button.link { color: var(--blue); text-decoration: none; margin-right: 12px; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  .links .edited { color: var(--amber); }
+  .admin-row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  .btn.danger { color: var(--red); border-color: #f3c4c4; }
+  .admin-bar { display: none; background: #111827; color: #fff; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .admin-bar.on { display: flex; }
+  .admin-bar span { flex: 1; }
+  .admin-bar .btn { background: transparent; color: #fff; border-color: #4b5563; }
+  .ov { position: fixed; inset: 0; background: rgba(17,24,39,.55); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+  .ov.on { display: flex; }
+  .dlg { background: #fff; border-radius: 16px; width: 100%; max-width: 760px; max-height: 88vh; overflow: auto; padding: 18px 20px; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  .dlg h2 { margin: 0 0 4px; font-size: 18px; }
+  .dlg .sub { margin-bottom: 14px; }
+  .dlg label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .dlg input { display: block; width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin-top: 4px; }
+  .dlg .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .gal figure { margin: 0; background: var(--bg); border-radius: 12px; overflow: hidden; }
+  .gal img { width: 100%; height: 160px; object-fit: cover; display: block; background: #ddd; }
+  .gal figcaption { padding: 8px 10px; font-size: 12px; color: var(--muted); line-height: 1.4; word-break: break-word; }
+  .gal figcaption b { color: var(--text); }
+  .log { font-size: 13px; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .log div { padding: 3px 0; color: var(--muted); }
+  .log b { color: var(--text); font-weight: 600; }
+  .err-msg { color: var(--red); font-size: 13px; min-height: 18px; }
   @media (max-width: 720px) {
     .card { grid-template-columns: 40px 1fr; }
     .ava { width: 40px; height: 40px; font-size: 14px; }
@@ -75,8 +101,12 @@
   <header>
     <h1 id="title">Входящие чек-листы<span class="sub" id="subtitle"></span></h1>
     <button class="btn" id="tab-btn">Инспекторы</button>
+    <button class="btn" id="admin-btn" title="Правка и удаление — только с паролем администратора">Администратор</button>
     <button class="btn primary" id="print-new">Печатать новые</button>
   </header>
+
+  <div class="admin-bar" id="admin-bar"><span>Режим администратора: можно править и удалять карточки. Все изменения записываются в журнал.</span>
+    <button class="btn small" id="trash-btn">Корзина</button><button class="btn small" id="admin-exit">Выйти</button></div>
 
   <div class="stats">
     <div class="stat"><b id="s-today">0</b><span>пришло сегодня</span></div>
@@ -95,11 +125,14 @@
   <div class="foot" id="foot"></div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="ov" id="ov"><div class="dlg" id="dlg"></div></div>
 
 <script>
 (function () {
   'use strict';
   var data = { records: [] }, tab = location.pathname === '/inspectors' ? 'insp' : 'inbox';
+  var admin = false, adminKey = '';
+  try { adminKey = sessionStorage.getItem('adminKey') || ''; } catch (e) { /* */ }
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(function () { t.classList.remove('show'); }, 2500); }
@@ -151,8 +184,13 @@
     return '<div class="card' + (r.printedAt ? '' : ' new') + '">' +
       '<div class="ava" style="background:' + color(who) + '">' + esc(initials(who)) + '</div>' +
       '<div><div class="who">' + esc(who) + '</div><div class="lift">' + esc(lift) + '</div>' +
-      '<div class="meta">' + esc(meta) + '<a href="/files/' + encodeURIComponent(r.id) + '" target="_blank">Открыть PDF</a></div></div>' +
-      badge(r) + '<div class="pr">' + pr + '</div></div>';
+      '<div class="meta">' + esc(meta) + '</div>' +
+      '<div class="links"><a href="/files/' + encodeURIComponent(r.id) + '" target="_blank">Открыть PDF</a>' +
+        (r.photos && r.photos.length ? '<button class="link" data-gal="' + esc(r.id) + '">Фото: ' + r.photos.length + '</button>' : '') +
+        (r.edited ? '<button class="link edited" data-log="' + esc(r.id) + '">Изменено</button>' : '') + '</div></div>' +
+      badge(r) + '<div class="pr">' + pr +
+        (admin ? '<div class="admin-row"><button class="btn small" data-edit="' + esc(r.id) + '">Изменить</button><button class="btn small danger" data-del="' + esc(r.id) + '">Удалить</button></div>' : '') +
+      '</div></div>';
   }
   function renderInbox() {
     var rs = filtered();
@@ -189,6 +227,77 @@
     if (tab === 'insp') renderInspectors(); else renderInbox();
     $('foot').textContent = 'Обновлено ' + new Date().toLocaleTimeString('ru-RU') + ' · обновляется само';
   }
+  // ----- dialogs -----
+  function openDlg(html) { $('dlg').innerHTML = html; $('ov').classList.add('on'); }
+  function closeDlg() { $('ov').classList.remove('on'); $('dlg').innerHTML = ''; }
+  function rec(id) { for (var i = 0; i < data.records.length; i++) if (data.records[i].id === id) return data.records[i]; return null; }
+  function fmtFull(iso) { var x = d(iso); return x ? x.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'; }
+  var FIELD = { inspector: 'Инспектор', address: 'Адрес', liftId: 'Номер лифта', restored: 'Восстановлено из корзины' };
+  function logHtml(r) {
+    if (!r.edits || !r.edits.length) return '';
+    return '<div class="log"><b>Журнал изменений</b>' + r.edits.map(function (e) {
+      return '<div>' + esc(fmtFull(e.at)) + ' — ' + esc(FIELD[e.field] || e.field) + (e.field === 'restored' ? '' : ': «' + esc(e.from) + '» → «' + esc(e.to) + '»') + '</div>';
+    }).join('') + '</div>';
+  }
+  function showGallery(r) {
+    openDlg('<h2>Фото к акту</h2><div class="sub">' + esc(r.inspector || '') + ' · ' + esc(r.address || r.title) + '. Оригиналы с планшета, без сжатия.</div>' +
+      '<div class="gal">' + r.photos.map(function (ph) {
+        var url = '/photos/' + encodeURIComponent((ph.act || r.id).replace(/\.pdf$/i, '')) + '/' + encodeURIComponent(ph.file);
+        return '<figure><a href="' + url + '" target="_blank"><img src="' + url + '" alt="" loading="lazy"></a><figcaption>' +
+          '<b>Пункт ' + esc(ph.itemNum || '') + '</b> ' + esc(ph.itemText || '') + '<br>Снято: ' + esc(fmtFull(ph.takenAt)) +
+          '<br>Получено: ' + esc(fmtFull(ph.receivedAt)) + '<br>' + Math.round((ph.size || 0) / 1024) + ' КБ · SHA-256 ' + esc(String(ph.sha256 || '').slice(0, 16)) + '…</figcaption></figure>';
+      }).join('') + '</div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+  }
+  function api(method, url, body) {
+    return fetch(url, { method: method, headers: { 'X-Admin-Key': adminKey, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j.status = r.status; return j; }); });
+  }
+  function setAdmin(on) {
+    admin = on; $('admin-bar').classList.toggle('on', on); $('admin-btn').style.display = on ? 'none' : '';
+    if (!on) { adminKey = ''; try { sessionStorage.removeItem('adminKey'); } catch (e) { /* */ } }
+    render();
+  }
+  function askAdmin() {
+    if (!data.adminEnabled) {
+      openDlg('<h2>Режим администратора</h2><div class="sub">Пароль администратора ещё не задан. Запустите на этом компьютере <b>set-admin-password.bat</b> в папке сервера, затем restart.bat.</div><div class="actions"><button class="btn" data-close>Понятно</button></div>');
+      return;
+    }
+    openDlg('<h2>Режим администратора</h2><div class="sub">Правка и удаление карточек. Это отдельный пароль, не тот, что вводят на планшетах.</div>' +
+      '<form id="admin-form"><label>Пароль администратора<input type="password" id="admin-pass" autocomplete="current-password"></label><div class="err-msg" id="admin-err"></div>' +
+      '<div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">Войти</button></div></form>');
+    setTimeout(function () { $('admin-pass').focus(); }, 50);
+  }
+  function showEdit(r) {
+    openDlg('<h2>Изменить карточку</h2><div class="sub">PDF-акт не меняется: правка видна во «Входящих» и записывается в журнал.</div>' +
+      '<form id="edit-form" data-id="' + esc(r.id) + '"><label>Инспектор<input id="e-inspector" value="' + esc(r.inspector) + '"></label>' +
+      '<label>Адрес<input id="e-address" value="' + esc(r.address) + '"></label><label>Номер лифта<input id="e-liftId" value="' + esc(r.liftId) + '"></label>' +
+      '<div class="err-msg" id="edit-err"></div><div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn primary">Сохранить</button></div></form>' + logHtml(r));
+  }
+  function showTrash() {
+    api('GET', '/api/admin/trash').then(function (j) {
+      if (!j.ok) return toast('Нет доступа');
+      openDlg('<h2>Корзина</h2><div class="sub">Удалённые карточки. Файлы не стёрты: их можно вернуть.</div>' + (j.records.length ? '<div class="list">' + j.records.map(function (r) {
+        return '<div class="card" style="grid-template-columns:1fr auto"><div><div class="who">' + esc(r.inspector || 'Инспектор не указан') + '</div><div class="lift">' + esc([r.address, r.liftId].filter(Boolean).join(' · ') || r.title) + '</div>' +
+          '<div class="meta">Получено ' + esc(fmtTime(r.receivedAt)) + ' · удалено ' + esc(fmtTime(r.deletedAt)) + (r.photos ? ' · фото: ' + r.photos : '') + '</div></div>' +
+          '<button class="btn small" data-restore="' + esc(r.id) + '">Вернуть</button></div>';
+      }).join('') + '</div>' : '<div class="empty">Корзина пуста</div>') + '<div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+    });
+  }
+  document.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (e.target.id === 'admin-form') {
+      adminKey = $('admin-pass').value;
+      api('GET', '/api/admin/check').then(function (j) {
+        if (j.ok) { try { sessionStorage.setItem('adminKey', adminKey); } catch (x) { /* */ } closeDlg(); setAdmin(true); toast('Режим администратора включён'); }
+        else { adminKey = ''; $('admin-err').textContent = j.status === 429 ? 'Слишком много попыток, подождите 10 минут' : 'Неверный пароль'; }
+      });
+    }
+    if (e.target.id === 'edit-form') {
+      var id = e.target.getAttribute('data-id');
+      api('POST', '/api/admin/edit/' + encodeURIComponent(id), { inspector: $('e-inspector').value, address: $('e-address').value, liftId: $('e-liftId').value })
+        .then(function (j) { if (j.ok) { closeDlg(); toast('Сохранено'); load(); } else $('edit-err').textContent = j.status === 401 ? 'Нужен вход администратора' : 'Не получилось сохранить'; });
+    }
+  });
   function load() {
     return fetch('/api/list', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) { data = j; render(); })
       .catch(function () { $('foot').textContent = 'Нет связи с сервером, пробую снова…'; });
@@ -202,6 +311,24 @@
         .catch(function () { toast('Нет связи с сервером'); load(); });
       return;
     }
+    if (e.target.closest('[data-close]') || e.target.id === 'ov') { closeDlg(); return; }
+    var g = e.target.closest('[data-gal]'); if (g) { var rg = rec(g.getAttribute('data-gal')); if (rg) showGallery(rg); return; }
+    var lg = e.target.closest('[data-log]'); if (lg) { var rl = rec(lg.getAttribute('data-log')); if (rl) openDlg('<h2>Изменения</h2>' + logHtml(rl) + '<div class="actions"><button class="btn" data-close>Закрыть</button></div>'); return; }
+    var ed = e.target.closest('[data-edit]'); if (ed && admin) { var re = rec(ed.getAttribute('data-edit')); if (re) showEdit(re); return; }
+    var dl = e.target.closest('[data-del]');
+    if (dl && admin) {
+      var rd = rec(dl.getAttribute('data-del')); if (!rd) return;
+      openDlg('<h2>Удалить карточку?</h2><div class="sub">' + esc(rd.inspector || '') + ' · ' + esc(rd.address || rd.title) + '. Акт и фото уйдут в корзину, оттуда их можно вернуть.</div>' +
+        '<div class="actions"><button class="btn" data-close>Отмена</button><button class="btn danger" data-del-yes="' + esc(rd.id) + '">Удалить</button></div>');
+      return;
+    }
+    var dy = e.target.closest('[data-del-yes]');
+    if (dy && admin) { api('POST', '/api/admin/delete/' + encodeURIComponent(dy.getAttribute('data-del-yes'))).then(function (j) { closeDlg(); toast(j.ok ? 'Перенесено в корзину' : 'Не получилось удалить'); load(); }); return; }
+    var rs = e.target.closest('[data-restore]');
+    if (rs && admin) { api('POST', '/api/admin/restore/' + encodeURIComponent(rs.getAttribute('data-restore'))).then(function (j) { toast(j.ok ? 'Возвращено' : 'Не получилось вернуть'); load(); showTrash(); }); return; }
+    if (e.target.id === 'admin-btn') { askAdmin(); return; }
+    if (e.target.id === 'admin-exit') { setAdmin(false); return; }
+    if (e.target.id === 'trash-btn') { showTrash(); return; }
     var ic = e.target.closest('[data-who]');
     if (ic) { $('q').value = ic.getAttribute('data-who'); tab = 'inbox'; history.replaceState(null, '', '/'); render(); return; }
   });
@@ -213,7 +340,10 @@
       .catch(function () { toast('Нет связи с сервером'); }).then(function () { b.disabled = false; load(); });
   });
   ['q', 'f-app', 'f-type', 'f-period'].forEach(function (id) { $(id).addEventListener('input', render); });
-  load(); setInterval(load, 15000);
+  load().then(function () {
+    if (adminKey) api('GET', '/api/admin/check').then(function (j) { if (j.ok) setAdmin(true); else { adminKey = ''; } });
+  });
+  setInterval(load, 15000);
 })();
 </script>
 </body>

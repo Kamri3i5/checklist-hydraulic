@@ -1477,9 +1477,22 @@
   function postJob(job) {
     return Promise.resolve().then(function () { return postJobNow(job); });
   }
+  function postPhotoNow(job, c) {
+    var fd = new FormData();
+    fd.append('file', new Blob([job.data], { type: job.type || 'image/jpeg' }), job.filename || 'photo.jpg');
+    ['uid', 'parentUid', 'entryId', 'itemKey', 'itemNum', 'itemText', 'takenAt'].forEach(function (k) { if (job[k] != null) fd.append(k, String(job[k])); });
+    fd.append('app', CFG.kind || '');
+    return fetch(c.endpoint + '/upload-photo', { method: 'POST', body: fd, headers: { 'X-Office-Key': c.key } }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.ok) { var e = new Error((j && j.error) || ('HTTP ' + r.status)); e.auth = r.status === 401; throw e; }
+        return j;
+      });
+    });
+  }
   function postJobNow(job) {
     var c = sendSettings();
     if (!validEndpoint(c.endpoint) || !c.key) { var ne = new Error('auth'); ne.auth = true; return Promise.reject(ne); }
+    if (job.kind === 'photo') return postPhotoNow(job, c);
     var fd = new FormData();
     fd.append('file', new Blob([job.data], { type: 'application/pdf' }), job.filename);
     fd.append('filename', job.filename);
@@ -1505,7 +1518,7 @@
   function sendJob(job) {
     if (inFlight[job.id]) return inFlight[job.id];
     var p = postJob(job).then(function () {
-      markSent(job.entryId);
+      if (job.kind !== 'photo') markSent(job.entryId);
       return idb('readwrite', function (s) { return s.delete(job.id); }).then(function () { return true; });
     }, function (err) {
       lastAuthError = !!(err && err.auth);
@@ -1526,7 +1539,7 @@
       var sent = 0;
       function next(i) {
         if (i >= jobs.length) return sent;
-        return sendJob(jobs[i]).then(function (ok) { if (!ok) return sent; sent++; return next(i + 1); });
+        return sendJob(jobs[i]).then(function (ok) { if (!ok) return sent; if (jobs[i].kind !== 'photo') sent++; return next(i + 1); });
       }
       return next(0);
     }).then(function (sent) {
@@ -1540,9 +1553,24 @@
   function queueAndSend(entry, blob) {
     return blobToBuffer(blob).then(function (data) { return queueAndSendData(entry, data); });
   }
+  // Original photos follow the PDF as separate jobs in the same outbox (so they also wait for the internet).
+  function photoJobs(entry, parentUid) {
+    var owner = entry.id ? 'h:' + entry.id : 'current', cl = findChecklist(entry.checklist) || CHECKLISTS[0], byKey = {};
+    itemsOf(cl).forEach(function (it) { byKey[it.key] = it; });
+    return photoChain.then(function () { return photosOf(owner); }).then(function (list) {
+      return list.filter(function (p) { return byKey[p.itemKey]; }).map(function (p) {
+        var it = byKey[p.itemKey], ext = /png/.test(p.origType || '') ? '.png' : /heic|heif/.test(p.origType || '') ? '.heic' : '.jpg';
+        return { kind: 'photo', data: p.orig || p.data, type: p.orig ? (p.origType || 'image/jpeg') : 'image/jpeg', uid: p.uid || newUid(),
+          parentUid: parentUid, entryId: entry.id || null, itemKey: p.itemKey, itemNum: it.num, itemText: String(L(it, 'text') || '').slice(0, 300),
+          takenAt: p.takenAt || '', filename: String(it.num).replace(/[^\w.-]+/g, '_') + ext, createdAt: new Date().toISOString(), tries: 0 };
+      });
+    }).catch(function () { return []; });
+  }
   function queueAndSendData(entry, data) {
     var job = { data: data, uid: newUid(), meta: sendMeta(entry), filename: pdfFileName(entry), caption: sendCaption(entry), entryId: entry.id || null, createdAt: new Date().toISOString(), tries: 0 };
-    return idb('readwrite', function (s) { return s.add(job); }).then(function (id) {
+    return photoJobs(entry, job.uid).then(function (pj) {
+      return idb('readwrite', function (s) { var r = s.add(job); pj.forEach(function (x) { s.add(x); }); return r; });
+    }).then(function (id) {
       job.id = id;
       refreshOutboxCount();
       if (navigator.onLine === false) return 'queued';
@@ -1872,7 +1900,9 @@
         list = list.filter(function (p) { return !keys || keys[p.itemKey]; });
         if (!list.length) return;
         return photoTx('readwrite', function (s) {
-          list.forEach(function (p) { s.add({ owner: to, itemKey: p.itemKey, data: p.data, w: p.w, h: p.h, createdAt: p.createdAt }); });
+          list.forEach(function (p) {
+            s.add({ owner: to, itemKey: p.itemKey, uid: p.uid, data: p.data, w: p.w, h: p.h, orig: p.orig, origType: p.origType, takenAt: p.takenAt, createdAt: p.createdAt });
+          });
         });
       });
     });
@@ -1911,9 +1941,14 @@
     setPhotoBusy(true);
     var chain = Promise.resolve(), added = 0;
     list.forEach(function (f) {
-      chain = chain.then(function () { return shrinkPhoto(f); }).then(function (p) {
+      // The small copy goes into the PDF; the untouched original (with its EXIF date) goes to the office as evidence.
+      chain = chain.then(function () { return Promise.all([shrinkPhoto(f), blobToBuffer(f)]); }).then(function (r) {
+        var p = r[0], orig = r[1];
         return photoQueue(function () {
-          return photoTx('readwrite', function (s) { return s.add({ owner: 'current', itemKey: itemKey, data: p.data, w: p.w, h: p.h, createdAt: new Date().toISOString() }); });
+          return photoTx('readwrite', function (s) {
+            return s.add({ owner: 'current', itemKey: itemKey, uid: newUid(), data: p.data, w: p.w, h: p.h, orig: orig, origType: f.type || 'image/jpeg',
+              takenAt: new Date(f.lastModified || Date.now()).toISOString(), createdAt: new Date().toISOString() });
+          });
         }).then(function () { added++; });
       }, function () { /* skip a file that is not an image */ });
     });
